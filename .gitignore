@@ -1,0 +1,50 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Sensitive Firebase configuration
+/app/google-services.json
+/app/google-services*.json
+
+# Local configuration and secrets
+local.properties
+.env
+.env.*
+
+# Signing credentials
+*.jks
+*.keystore
+
+# Backup files
+*.bak
+*.backup
+/backup-*/
+
+# Build and IDE files
+.gradle/
+.idea/
+.kotlin/
+**/build/
+.cxx/
+.externalNativeBuild/
+captures/
+.DS_Store
+
+# Ignore all Firebase configuration and backup variants
+/app/google-services*
+
+# Exclude all backup variants
+*.backup*
+*.bak*
