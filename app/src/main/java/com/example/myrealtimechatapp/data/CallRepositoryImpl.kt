@@ -229,8 +229,8 @@ class CallRepositoryImpl : CallRepository {
 
                             val isRecentCall = (now - timestamp) < 45000L
 
-                            val isNotMeCalling = cId != currentUserId.lowercase() &&
-                                    (cleanEmail.isEmpty() || cId != cleanEmail) &&
+                            val isNotMeCalling = cId != currentUserId.lowercase() && 
+                                    (cleanEmail.isEmpty() || cId != cleanEmail) && 
                                     (cleanPhone.isEmpty() || cId != cleanPhone) &&
                                     (cleanUsername.isEmpty() || cId != cleanUsername)
 
@@ -238,7 +238,7 @@ class CallRepositoryImpl : CallRepository {
                             val isTargetByEmail = cleanEmail.isNotEmpty() && (rId == cleanEmail || rId.contains(emailPrefix))
                             val isTargetByUsername = cleanUsername.isNotEmpty() && (rId.contains(cleanUsername) || rId == cleanUsername)
                             val isTargetByPhone = cleanPhone.isNotEmpty() && (rId == cleanPhone || rId.contains(cleanPhone.removePrefix("+251").removePrefix("0")))
-                            val isTargetByRoom = room.contains(currentUserId.lowercase()) ||
+                            val isTargetByRoom = room.contains(currentUserId.lowercase()) || 
                                     (emailPrefix.isNotEmpty() && room.contains(emailPrefix)) ||
                                     (cleanUsername.isNotEmpty() && room.contains(cleanUsername))
 
@@ -255,8 +255,8 @@ class CallRepositoryImpl : CallRepository {
 
                             val isRecentCall = (now - timestamp) < 45000L
 
-                            val isNotMeCalling = cId != currentUserId.lowercase() &&
-                                    (cleanEmail.isEmpty() || cId != cleanEmail) &&
+                            val isNotMeCalling = cId != currentUserId.lowercase() && 
+                                    (cleanEmail.isEmpty() || cId != cleanEmail) && 
                                     (cleanPhone.isEmpty() || cId != cleanPhone) &&
                                     (cleanUsername.isEmpty() || cId != cleanUsername)
 
@@ -264,7 +264,7 @@ class CallRepositoryImpl : CallRepository {
                             val isTargetByEmail = cleanEmail.isNotEmpty() && (rId == cleanEmail || rId.contains(emailPrefix))
                             val isTargetByUsername = cleanUsername.isNotEmpty() && (rId.contains(cleanUsername) || rId == cleanUsername)
                             val isTargetByPhone = cleanPhone.isNotEmpty() && (rId == cleanPhone || rId.contains(cleanPhone.removePrefix("+251").removePrefix("0")))
-                            val isTargetByRoom = room.contains(currentUserId.lowercase()) ||
+                            val isTargetByRoom = room.contains(currentUserId.lowercase()) || 
                                     (emailPrefix.isNotEmpty() && room.contains(emailPrefix)) ||
                                     (cleanUsername.isNotEmpty() && room.contains(cleanUsername))
 

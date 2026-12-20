@@ -8,19 +8,32 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.example.myrealtimechatapp.util.ThemeMode
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = TelegramBlue,
+    secondary = TelegramAccentBlue,
+    tertiary = TelegramAccentBlue,
+    background = TelegramDarkBg,
+    surface = TelegramDarkSurface,
+    onPrimary = Color.White,
+    onSecondary = Color.White,
+    onBackground = Color(0xFFF5F5F5),
+    onSurface = Color(0xFFF5F5F5)
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
+    primary = TelegramBlue,
+    secondary = TelegramAccentBlue,
+    tertiary = TelegramAccentBlue,
+    background = TelegramLightBg,
+    surface = Color.White,
+    onPrimary = Color.White,
+    onSecondary = Color.White,
+    onBackground = Color(0xFF111111),
+    onSurface = Color(0xFF111111)
 )
 
 @Composable

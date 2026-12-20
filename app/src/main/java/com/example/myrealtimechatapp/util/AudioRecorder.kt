@@ -9,6 +9,7 @@ import java.io.FileOutputStream
 class AudioRecorder(private val context: Context) {
 
     private var recorder: MediaRecorder? = null
+    private var fos: FileOutputStream? = null
 
     private fun createRecorder(): MediaRecorder {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -19,32 +20,60 @@ class AudioRecorder(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun startRecording(outputFile: File) {
-        createRecorder().apply {
-            setAudioSource(MediaRecorder.AudioSource.MIC)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setOutputFile(FileOutputStream(outputFile).fd)
+        if (recorder != null) {
+            return
+        }
 
-            try {
+        var stream: FileOutputStream? = null
+        var rec: MediaRecorder? = null
+        try {
+            stream = FileOutputStream(outputFile)
+            fos = stream
+
+            rec = createRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setOutputFile(stream.fd)
                 prepare()
                 start()
-                recorder = this
-            } catch (e: Exception) {
-                e.printStackTrace()
             }
+            recorder = rec
+        } catch (e: Exception) {
+            e.printStackTrace()
+            try {
+                rec?.release()
+            } catch (_: Exception) {}
+            try {
+                stream?.close()
+            } catch (_: Exception) {}
+            recorder = null
+            fos = null
         }
     }
 
+    @Synchronized
     fun stopRecording() {
-        recorder?.let {
-            try {
-                it.stop()
-                it.release()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
+        val rec = recorder
         recorder = null
+        try {
+            rec?.stop()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            try {
+                rec?.release()
+            } catch (_: Exception) {}
+        }
+
+        val stream = fos
+        fos = null
+        try {
+            stream?.close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 }

@@ -14,5 +14,6 @@ data class ChatMessage(
     val isDeleted: Boolean = false,
     val replyToMessageId: String? = null,
     val replyToSenderName: String? = null,
-    val replyToText: String? = null
+    val replyToText: String? = null,
+    val reactions: Map<String, String> = emptyMap()
 )

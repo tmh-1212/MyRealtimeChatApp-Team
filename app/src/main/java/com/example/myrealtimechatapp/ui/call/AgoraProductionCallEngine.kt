@@ -249,17 +249,19 @@ class AgoraProductionCallEngine(private val context: Context) {
         }
     }
 
-    fun renewToken(token: String) {
+    fun renewToken(token: String): Int {
         if (token.isBlank()) {
             Log.e("AgoraAudioDiag", "renewToken: token is blank")
-            return
+            return -2
         }
 
-        try {
+        return try {
             val result = rtcEngine?.renewToken(token) ?: -999
             Log.d("AgoraAudioDiag", "renewToken returnCode=$result")
+            result
         } catch (e: Exception) {
             Log.e("AgoraAudioDiag", "renewToken failed: ${e.message}", e)
+            -999
         }
     }
 
@@ -288,3 +290,4 @@ class AgoraProductionCallEngine(private val context: Context) {
         }
     }
 }
+

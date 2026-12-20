@@ -3,13 +3,14 @@ package com.example.myrealtimechatapp.ui.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.util.Base64
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -92,9 +94,11 @@ fun MessageBubble(
     audioPlayer: AudioPlayer? = null,
     isGroupChat: Boolean = false,
     showAvatar: Boolean = true,
+    currentUserId: String = "",
     onReplyClick: (ChatMessage) -> Unit = {},
     onEditClick: (ChatMessage) -> Unit = {},
     onDeleteClick: (ChatMessage) -> Unit = {},
+    onReactionSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -137,9 +141,8 @@ fun MessageBubble(
         if (!url.isNullOrEmpty() && url.startsWith("data:image/")) {
             try {
                 val base64Data = url.substringAfter("base64,")
-                val decodedBytes = Base64.decode(base64Data, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
-            } catch (e: Exception) {
+                Base64.decode(base64Data, Base64.DEFAULT)
+            } catch (_: Exception) {
                 url
             }
         } else {
@@ -418,6 +421,92 @@ fun MessageBubble(
                                         }
                                     }
                                 }
+
+                                MessageType.STICKER -> {
+                                    if (!message.mediaUrl.isNullOrEmpty()) {
+                                        AsyncImage(
+                                            model = message.mediaUrl,
+                                            contentDescription = "Sticker",
+                                            modifier = Modifier.size(130.dp),
+                                            contentScale = ContentScale.Fit
+                                        )
+                                    } else {
+                                        Text(text = "🌟 Sticker", color = contentColor)
+                                    }
+                                }
+
+                                MessageType.CONTACT -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isDark) Color(0xFF101B26) else Color(0xFFE3F2FD))
+                                            .padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(TelegramAccentBlue),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = null,
+                                                tint = Color.White
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = "Shared Contact",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = TelegramAccentBlue
+                                            )
+                                            Text(
+                                                text = message.text.removePrefix("👤 Contact: "),
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = contentColor
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Reaction Chips Below Message
+                        if (message.reactions.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                val reactionCounts = message.reactions.values.groupingBy { it }.eachCount()
+                                reactionCounts.forEach { (emoji, count) ->
+                                    val hasMyReaction = message.reactions[currentUserId] == emoji
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (hasMyReaction) TelegramAccentBlue.copy(alpha = 0.3f) else if (isDark) Color(0xFF101B26) else Color(0xFFE0E0E0),
+                                        modifier = Modifier.clickable {
+                                            onReactionSelected(emoji)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(text = emoji, fontSize = 12.sp)
+                                            if (count > 1) {
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text(
+                                                    text = count.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                    color = contentColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -477,6 +566,28 @@ fun MessageBubble(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false }
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        val emojis = listOf("❤️", "😂", "👍", "😮", "😢", "🙏")
+                        emojis.forEach { emoji ->
+                            Text(
+                                text = emoji,
+                                fontSize = 24.sp,
+                                modifier = Modifier
+                                    .clickable {
+                                        showMenu = false
+                                        onReactionSelected(emoji)
+                                    }
+                                    .padding(4.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
                     DropdownMenuItem(
                         text = { Text("↩️ Reply") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = TelegramAccentBlue) },

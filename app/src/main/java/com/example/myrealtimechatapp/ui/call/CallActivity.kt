@@ -133,20 +133,48 @@ class CallActivity : ComponentActivity() {
             ) {
                 lifecycleScope.launch {
                     try {
-                        if (isTerminating.get() || agoraCallEngine !== engine) {
-                            return@launch
+                        val maxRenewAttempts = 3
+                        var currentDelay = 1000L
+                        var success = false
+
+                        for (attempt in 1..maxRenewAttempts) {
+                            if (isTerminating.get() || agoraCallEngine !== engine) {
+                                break
+                            }
+
+                            try {
+                                Log.d("CallActivity", "Requesting refreshed Agora token (attempt $attempt/$maxRenewAttempts)")
+                                val renewedToken = requestAgoraToken()
+
+                                if (isTerminating.get() || agoraCallEngine !== engine) {
+                                    break
+                                }
+
+                                val renewResult = engine.renewToken(renewedToken)
+                                if (renewResult >= 0) {
+                                    Log.d("CallActivity", "Agora token renewal submitted successfully, returnCode=$renewResult")
+                                    success = true
+                                    break
+                                } else {
+                                    Log.e("CallActivity", "Agora renewToken returned negative error code on attempt $attempt: $renewResult")
+                                }
+                            } catch (e: Exception) {
+                                Log.e("CallActivity", "Agora token renewal attempt $attempt failed: ${e.message}", e)
+                            }
+
+                            if (attempt < maxRenewAttempts) {
+                                delay(currentDelay)
+                                currentDelay *= 2
+                            }
                         }
 
-                        Log.d("CallActivity", "Requesting refreshed Agora token")
-
-                        val renewedToken = requestAgoraToken()
-
-                        if (!isTerminating.get() && agoraCallEngine === engine) {
-                            engine.renewToken(renewedToken)
-                            Log.d("CallActivity", "Agora token renewal submitted")
+                        if (!success && !isTerminating.get()) {
+                            Log.e("CallActivity", "All $maxRenewAttempts token renewal attempts failed. Ending call.")
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(this@CallActivity, "Call token expired. Ending call.", Toast.LENGTH_LONG).show()
+                            }
+                            endCallByUser()
                         }
-                    } catch (e: Exception) {
-                        Log.e("CallActivity", "Agora token refresh failed: ${e.message}", e)
                     } finally {
                         isTokenRefreshInProgress.set(false)
                     }
@@ -157,7 +185,7 @@ class CallActivity : ComponentActivity() {
             try {
                 Log.d("CallActivity", "Requesting Agora token for callId=$callId")
 
-                val token = requestAgoraToken()
+                val token = requestAgoraTokenWithRetry(engine)
 
                 Log.d("CallActivity", "Agora token received. Joining channel=$roomName")
 
@@ -314,6 +342,29 @@ class CallActivity : ComponentActivity() {
             }
         }
     }
+
+    private suspend fun requestAgoraTokenWithRetry(engine: AgoraProductionCallEngine): String {
+        val maxRetries = 3
+        var currentDelay = 1000L
+        var lastException: Exception? = null
+
+        for (attempt in 1..maxRetries) {
+            if (isTerminating.get() || agoraCallEngine !== engine) {
+                throw IOException("Call terminating during token fetch")
+            }
+
+            try {
+                return requestAgoraToken()
+            } catch (e: Exception) {
+                lastException = e
+                Log.w("CallActivity", "Token fetch attempt $attempt of $maxRetries failed: ${e.message}. Retrying in ${currentDelay}ms...")
+                if (attempt == maxRetries) break
+                delay(currentDelay)
+                currentDelay *= 2
+            }
+        }
+        throw lastException ?: IOException("Failed to fetch Agora token after $maxRetries attempts")
+    }
     private fun endCallByUser() {
         if (isTerminating.getAndSet(true)) {
             Log.d("CallActivity", "endCallByUser: Call termination already in progress, skipping duplicate execution.")
@@ -417,7 +468,7 @@ fun CallScreenContent(
         callDurationSeconds % 60
     )
 
-    val statusText = if (isCallAnswered) "ðŸŸ¢ Connected ($durationText)" else "ðŸ“ž Calling..."
+    val statusText = if (isCallAnswered) "🟢 Connected ($durationText)" else "📞 Calling..."
 
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -642,3 +693,5 @@ fun CallScreenContent(
         }
     }
 }
+
+

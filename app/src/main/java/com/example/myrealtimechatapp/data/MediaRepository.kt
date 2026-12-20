@@ -5,6 +5,7 @@ import android.util.Base64
 import com.example.myrealtimechatapp.MyApplication
 import com.google.firebase.FirebaseApp
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.tasks.await
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -27,30 +28,53 @@ class MediaRepositoryImpl : MediaRepository {
         }
     }
 
+    private fun isGif(bytes: ByteArray): Boolean {
+        if (bytes.size < 6) return false
+        val headerStr = String(bytes, 0, 6, Charsets.US_ASCII)
+        return headerStr.startsWith("GIF87a") || headerStr.startsWith("GIF89a")
+    }
+
+    private fun isSupportedImage(bytes: ByteArray): Boolean {
+        if (isGif(bytes)) return true
+        if (bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) return true // JPEG
+        if (bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() &&
+            bytes[4] == 0x0D.toByte() && bytes[5] == 0x0A.toByte() && bytes[6] == 0x1A.toByte() && bytes[7] == 0x0A.toByte()) return true // PNG
+        return false
+    }
+
     override suspend fun uploadImage(imageUri: Uri): String {
         val context = MyApplication.appContext
+
         val imageBytes = try {
-            val inputStream = context.contentResolver.openInputStream(imageUri) ?: return ""
-            val byteBuffer = ByteArrayOutputStream()
-            val buffer = ByteArray(1024)
-            var len: Int
-            while (inputStream.read(buffer).also { len = it } != -1) {
-                byteBuffer.write(buffer, 0, len)
-            }
-            inputStream.close()
-            byteBuffer.toByteArray()
+            context.contentResolver.openInputStream(imageUri)?.use { inputStream ->
+                val byteBuffer = ByteArrayOutputStream()
+                val buffer = ByteArray(1024)
+                var len: Int
+                while (inputStream.read(buffer).also { len = it } != -1) {
+                    byteBuffer.write(buffer, 0, len)
+                }
+                byteBuffer.toByteArray()
+            } ?: return ""
         } catch (e: Exception) {
             e.printStackTrace()
             ByteArray(0)
         }
 
-        if (imageBytes.isEmpty()) return ""
+        if (imageBytes.isEmpty() || !isSupportedImage(imageBytes)) return ""
+
+        val isGif = isGif(imageBytes)
+        val extension = if (isGif) "gif" else "jpg"
+        val contentType = if (isGif) "image/gif" else "image/jpeg"
+        val fallbackPrefix = if (isGif) "data:image/gif;base64" else "data:image/jpeg;base64"
 
         if (isFirebaseAvailable) {
             try {
                 val storageRef = FirebaseStorage.getInstance().reference
-                val imageRef = storageRef.child("images/${UUID.randomUUID()}.jpg")
-                imageRef.putBytes(imageBytes).await()
+                val imageRef = storageRef.child("images/${UUID.randomUUID()}.$extension")
+                val metadata = StorageMetadata.Builder()
+                    .setContentType(contentType)
+                    .build()
+                imageRef.putBytes(imageBytes, metadata).await()
                 val downloadUrl = imageRef.downloadUrl.await().toString()
                 if (downloadUrl.startsWith("http")) {
                     return downloadUrl
@@ -62,22 +86,22 @@ class MediaRepositoryImpl : MediaRepository {
 
         // Guaranteed Cross-Device Fallback: Base64 Data String
         val base64String = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
-        return "data:image/jpeg;base64,$base64String"
+        return "$fallbackPrefix,$base64String"
     }
 
     override suspend fun uploadAudio(audioFile: File): String {
         if (!audioFile.exists() || audioFile.length() == 0L) return ""
 
         val audioBytes = try {
-            val inputStream = FileInputStream(audioFile)
-            val byteBuffer = ByteArrayOutputStream()
-            val buffer = ByteArray(1024)
-            var len: Int
-            while (inputStream.read(buffer).also { len = it } != -1) {
-                byteBuffer.write(buffer, 0, len)
+            FileInputStream(audioFile).use { inputStream ->
+                val byteBuffer = ByteArrayOutputStream()
+                val buffer = ByteArray(1024)
+                var len: Int
+                while (inputStream.read(buffer).also { len = it } != -1) {
+                    byteBuffer.write(buffer, 0, len)
+                }
+                byteBuffer.toByteArray()
             }
-            inputStream.close()
-            byteBuffer.toByteArray()
         } catch (e: Exception) {
             e.printStackTrace()
             ByteArray(0)

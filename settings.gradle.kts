@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "MyRealtimeChatApp"
 include(":app")
+ 

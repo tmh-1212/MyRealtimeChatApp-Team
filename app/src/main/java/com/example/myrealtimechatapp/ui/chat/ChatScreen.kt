@@ -58,6 +58,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,6 +105,7 @@ fun ChatScreen(
     val listState = rememberLazyListState()
 
     var showPaymentModal by remember { mutableStateOf(false) }
+    var showContactPicker by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInChatSearch by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
@@ -148,10 +150,12 @@ fun ChatScreen(
         }
     }
 
+    val currentIsRecording = rememberUpdatedState(isRecording)
+
     DisposableEffect(Unit) {
         onDispose {
             audioPlayer.stopAudio()
-            if (isRecording) {
+            if (currentIsRecording.value) {
                 audioRecorder.stopRecording()
             }
         }
@@ -170,6 +174,15 @@ fun ChatScreen(
             onDismiss = { showPaymentModal = false },
             onSendPayment = { amount, provider, txId ->
                 viewModel.sendPayment(amount, provider.displayName, txId)
+            }
+        )
+    }
+
+    if (showContactPicker) {
+        ContactPickerDialog(
+            onDismiss = { showContactPicker = false },
+            onContactSelected = { name, phone ->
+                viewModel.sendContact(name, phone)
             }
         )
     }
@@ -394,7 +407,22 @@ fun ChatScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
+                    onDocumentClicked = {
+                        Toast.makeText(context, "📄 Document attachment supported", Toast.LENGTH_SHORT).show()
+                    },
+                    onContactClicked = {
+                        showContactPicker = true
+                    },
                     onPaymentClicked = { showPaymentModal = true },
+                    onEmojiSelected = { emoji ->
+                        viewModel.onInputTextChanged(inputText + emoji)
+                    },
+                    onGifSelected = { gifUrl ->
+                        viewModel.sendGif(gifUrl)
+                    },
+                    onStickerSelected = { stickerUrl ->
+                        viewModel.sendSticker(stickerUrl)
+                    },
                     onRecordToggle = {
                         if (isRecording) {
                             viewModel.setRecordingState(false)
@@ -484,9 +512,11 @@ fun ChatScreen(
                                 audioPlayer = audioPlayer,
                                 isGroupChat = recipientId.startsWith("group_"),
                                 showAvatar = isLastInGroup,
+                                currentUserId = viewModel.currentUserId,
                                 onReplyClick = { viewModel.startReply(it) },
                                 onEditClick = { viewModel.startEditing(it) },
-                                onDeleteClick = { viewModel.deleteMessage(it.id) }
+                                onDeleteClick = { viewModel.deleteMessage(it.id) },
+                                onReactionSelected = { emoji -> viewModel.toggleReaction(message.id, emoji) }
                             )
                         }
                     }

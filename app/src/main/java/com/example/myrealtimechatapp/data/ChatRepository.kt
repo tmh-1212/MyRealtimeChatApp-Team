@@ -5,8 +5,10 @@ import com.example.myrealtimechatapp.model.ChatMessage
 import com.example.myrealtimechatapp.model.MessageType
 import com.example.myrealtimechatapp.util.CryptoHelper
 import com.example.myrealtimechatapp.util.LocalStorageHelper
+import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
 interface ChatRepository {
@@ -27,6 +30,7 @@ interface ChatRepository {
     suspend fun markMessagesAsRead(chatRoomId: String, currentUserId: String)
     suspend fun setTypingStatus(chatRoomId: String, userId: String, isTyping: Boolean)
     fun getTypingStatusFlow(chatRoomId: String, otherUserId: String): Flow<Boolean>
+    suspend fun setReaction(chatRoomId: String, messageId: String, emoji: String?, userId: String)
 }
 
 class ChatRepositoryImpl : ChatRepository {
@@ -103,6 +107,8 @@ class ChatRepositoryImpl : ChatRepository {
                         val replyToSenderName = doc.getString("replyToSenderName")
                         val encryptedReplyText = doc.getString("replyToText")
                         val decryptedReplyText = encryptedReplyText?.let { CryptoHelper.decrypt(it, chatRoomId) }
+                        @Suppress("UNCHECKED_CAST")
+                        val reactions = doc.get("reactions") as? Map<String, String> ?: emptyMap()
 
                         ChatMessage(
                             id = id,
@@ -118,12 +124,13 @@ class ChatRepositoryImpl : ChatRepository {
                             isDeleted = isDeleted,
                             replyToMessageId = replyToMessageId,
                             replyToSenderName = replyToSenderName,
-                            replyToText = decryptedReplyText
+                            replyToText = decryptedReplyText,
+                            reactions = reactions
                         )
                     }.sortedBy { it.timestamp }
 
                     val flow = getOrCreateRoomFlow(chatRoomId)
-                    val merged = (flow.value + remoteMessages)
+                    val merged = (remoteMessages + flow.value)
                         .distinctBy { it.id }
                         .sortedBy { it.timestamp }
 
@@ -331,6 +338,26 @@ class ChatRepositoryImpl : ChatRepository {
                 trySend(false)
                 awaitClose { }
             }
+        }
+    }
+
+    override suspend fun setReaction(chatRoomId: String, messageId: String, emoji: String?, userId: String) {
+        if (!isFirebaseAvailable || chatRoomId.isEmpty() || messageId.isEmpty() || userId.isEmpty()) return
+        try {
+            val firestore = FirebaseFirestore.getInstance()
+            val msgRef = firestore.collection("chat_rooms")
+                .document(chatRoomId)
+                .collection("messages")
+                .document(messageId)
+
+            if (emoji.isNullOrEmpty()) {
+                msgRef.update("reactions.$userId", FieldValue.delete()).await()
+            } else {
+                msgRef.update("reactions.$userId", emoji).await()
+            }
+        } catch (e: Exception) {
+            Log.e("ChatRepository", "Error setting reaction for message $messageId: ${e.message}", e)
+            throw e
         }
     }
 }

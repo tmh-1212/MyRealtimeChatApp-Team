@@ -2,6 +2,7 @@ package com.example.myrealtimechatapp.ui.chat
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.myrealtimechatapp.MyApplication
@@ -205,7 +206,14 @@ class ChatViewModel(
 
     fun startReply(message: ChatMessage) {
         if (!message.isDeleted) {
-            _replyingMessage.value = message
+            val summaryText = when (message.messageType) {
+                MessageType.IMAGE -> "🖼 Photo"
+                MessageType.AUDIO -> "🎵 Voice note"
+                MessageType.DOCUMENT -> "📄 Document"
+                MessageType.PAYMENT -> "💸 Payment"
+                else -> message.text.ifEmpty { "Message" }
+            }
+            _replyingMessage.value = message.copy(text = summaryText)
             _editingMessage.value = null
         }
     }
@@ -255,6 +263,19 @@ class ChatViewModel(
         }
     }
 
+    fun toggleReaction(messageId: String, emoji: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val currentMsg = _messages.value.find { it.id == messageId } ?: return@launch
+                val existingEmoji = currentMsg.reactions[currentUserId]
+                val newEmoji = if (existingEmoji == emoji) null else emoji
+                repository.setReaction(currentChatRoomId, messageId, newEmoji, currentUserId)
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Error toggling reaction for message $messageId: ${e.message}", e)
+            }
+        }
+    }
+
     fun sendPayment(amount: Double, providerName: String, transactionId: String) {
         viewModelScope.launch {
             SoundFXHelper.playSentSound()
@@ -270,6 +291,53 @@ class ChatViewModel(
         }
     }
 
+    fun sendSticker(stickerUrl: String) {
+        viewModelScope.launch {
+            SoundFXHelper.playSentSound()
+            val message = ChatMessage(
+                senderId = currentUserId,
+                senderName = currentUserName,
+                senderAvatarUrl = currentUserAvatarUrl,
+                text = "🌟 Sticker",
+                mediaUrl = stickerUrl,
+                messageType = MessageType.STICKER,
+                timestamp = System.currentTimeMillis()
+            )
+            repository.sendMessage(currentChatRoomId, message)
+        }
+    }
+
+    fun sendGif(gifUrl: String) {
+        viewModelScope.launch {
+            SoundFXHelper.playSentSound()
+            val message = ChatMessage(
+                senderId = currentUserId,
+                senderName = currentUserName,
+                senderAvatarUrl = currentUserAvatarUrl,
+                text = "🎞 GIF",
+                mediaUrl = gifUrl,
+                messageType = MessageType.IMAGE,
+                timestamp = System.currentTimeMillis()
+            )
+            repository.sendMessage(currentChatRoomId, message)
+        }
+    }
+
+    fun sendContact(name: String, phoneNumber: String) {
+        viewModelScope.launch {
+            SoundFXHelper.playSentSound()
+            val message = ChatMessage(
+                senderId = currentUserId,
+                senderName = currentUserName,
+                senderAvatarUrl = currentUserAvatarUrl,
+                text = "👤 Contact: $name ($phoneNumber)",
+                messageType = MessageType.CONTACT,
+                timestamp = System.currentTimeMillis()
+            )
+            repository.sendMessage(currentChatRoomId, message)
+        }
+    }
+
     fun deleteMessage(messageId: String) {
         viewModelScope.launch {
             repository.deleteMessage(currentChatRoomId, messageId)
@@ -278,33 +346,40 @@ class ChatViewModel(
 
     fun sendImageUri(context: Context, rawUri: Uri) {
         viewModelScope.launch {
-            _isUploading.value = true
-            SoundFXHelper.playSentSound()
-            val compressedUri = ImageCompressor.compressImage(context, rawUri)
-            val mediaUrl = try {
-                mediaRepository.uploadImage(compressedUri)
-            } catch (e: Exception) {
-                e.printStackTrace()
-                compressedUri.toString()
+            try {
+                _isUploading.value = true
+                SoundFXHelper.playSentSound()
+                val compressedUri = ImageCompressor.compressImage(context, rawUri)
+                val mediaUrl = try {
+                    mediaRepository.uploadImage(compressedUri)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    ""
+                }
+
+                if (mediaUrl.isEmpty() || mediaUrl.startsWith("file://")) {
+                    return@launch
+                }
+
+                val currentReply = _replyingMessage.value
+
+                val message = ChatMessage(
+                    senderId = currentUserId,
+                    senderName = currentUserName,
+                    senderAvatarUrl = currentUserAvatarUrl,
+                    text = "🖼 ፎቶ",
+                    mediaUrl = mediaUrl,
+                    messageType = MessageType.IMAGE,
+                    timestamp = System.currentTimeMillis(),
+                    replyToMessageId = currentReply?.id,
+                    replyToSenderName = currentReply?.senderName,
+                    replyToText = currentReply?.text
+                )
+                repository.sendMessage(currentChatRoomId, message)
+                _replyingMessage.value = null
+            } finally {
+                _isUploading.value = false
             }
-
-            val currentReply = _replyingMessage.value
-
-            val message = ChatMessage(
-                senderId = currentUserId,
-                senderName = currentUserName,
-                senderAvatarUrl = currentUserAvatarUrl,
-                text = "🖼 ፎቶ",
-                mediaUrl = mediaUrl,
-                messageType = MessageType.IMAGE,
-                timestamp = System.currentTimeMillis(),
-                replyToMessageId = currentReply?.id,
-                replyToSenderName = currentReply?.senderName,
-                replyToText = currentReply?.text
-            )
-            repository.sendMessage(currentChatRoomId, message)
-            _replyingMessage.value = null
-            _isUploading.value = false
         }
     }
 

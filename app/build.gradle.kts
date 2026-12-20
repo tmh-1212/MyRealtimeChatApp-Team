@@ -68,6 +68,7 @@ dependencies {
 
     // Image loading & JSON
     implementation(libs.coil.compose)
+    implementation("io.coil-kt:coil-gif:2.7.0")
     implementation(libs.gson)
 
     testImplementation(libs.junit)

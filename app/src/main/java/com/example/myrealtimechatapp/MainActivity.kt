@@ -262,8 +262,8 @@ fun MainContent(
     if (incomingCall != null) {
         AlertDialog(
             onDismissRequest = { },
-            title = { Text("ðŸ“ž áŒˆá‰¢ áŒ¥áˆª (Incoming Call)") },
-            text = { Text("áŠ¨ ${incomingCall.callerName} áŒˆá‰¢ áŒ¥áˆª áŠ¥á‹¨á‰€áˆ¨á‰ áˆá‹Žá‰µ áŠá‹...") },
+            title = { Text("📞 Incoming Call") },
+            text = { Text("Incoming call from ${incomingCall.callerName}...") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -314,7 +314,7 @@ fun MainContent(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00AA00))
                 ) {
-                    Text("ðŸŸ¢ á‰°á‰€á‰ áˆ (Answer)")
+                    Text("🟢 Answer")
                 }
             },
             dismissButton = {
@@ -335,7 +335,7 @@ fun MainContent(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
                 ) {
-                    Text("ðŸ”´ áŠ¥áˆá‰¢ á‰ áˆ (Reject)")
+                    Text("🔴 Reject")
                 }
             }
         )

@@ -49,35 +49,6 @@ class UserRepositoryImpl : UserRepository {
 
     private val activeChatsMap = mutableMapOf<String, MutableStateFlow<List<User>>>()
 
-    init {
-        seedKnownUsersToFirestore()
-    }
-
-    private fun seedKnownUsersToFirestore() {
-        if (!isFirebaseAvailable) return
-        scope.launch {
-            try {
-                val firestore = FirebaseFirestore.getInstance()
-                for (user in knownUsers) {
-                    val data = hashMapOf(
-                        "id" to user.id,
-                        "email" to user.email,
-                        "phoneNumber" to user.phoneNumber,
-                        "displayName" to user.displayName,
-                        "username" to user.username,
-                        "bio" to user.bio,
-                        "isOnline" to true,
-                        "lastSeen" to System.currentTimeMillis(),
-                        "createdAt" to System.currentTimeMillis()
-                    )
-                    firestore.collection("users").document(user.id).set(data, SetOptions.merge())
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-    }
-
     override suspend fun saveUserProfile(user: User) {
         if (!isFirebaseAvailable) return
         try {

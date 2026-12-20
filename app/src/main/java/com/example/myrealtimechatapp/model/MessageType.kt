@@ -5,5 +5,7 @@ enum class MessageType {
     IMAGE,
     AUDIO,
     DOCUMENT,
-    PAYMENT
+    PAYMENT,
+    STICKER,
+    CONTACT
 }
