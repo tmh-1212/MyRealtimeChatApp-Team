@@ -75,19 +75,19 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-// Telegram Authentic Color Palette
-val TelegramDarkBg = Color(0xFF0E1621)
-val TelegramDarkSentBubble = Color(0xFF2B5278)
-val TelegramDarkReceivedBubble = Color(0xFF182533)
+// International social chat palette
+val TelegramDarkBg = Color(0xFF0D141C)
+val TelegramDarkSentBubble = Color(0xFF0877B9)
+val TelegramDarkReceivedBubble = Color(0xFF17212B)
 val TelegramDarkText = Color(0xFFF5F5F5)
 
 val TelegramLightBg = Color(0xFFE6EBEF)
-val TelegramLightSentBubble = Color(0xFFEEFFDE)
+val TelegramLightSentBubble = Color(0xFFDFF2FC)
 val TelegramLightReceivedBubble = Color(0xFFFFFFFF)
 val TelegramLightText = Color(0xFF000000)
 
-val TelegramAccentBlue = Color(0xFF45ABDE)
-val TelegramCheckGreen = Color(0xFF4CAF50)
+val TelegramAccentBlue = Color(0xFF168ACD)
+val TelegramCheckGreen = Color(0xFF35C759)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -354,7 +354,7 @@ fun MessageBubble(
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "💸 Telegram Transfer",
+                                                text = "Payment",
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20)
                                             )
@@ -718,7 +718,7 @@ fun MessageBubble(
                         onClick = {
                             showMenu = false
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("Telegram Message", message.text)
+                            val clip = ClipData.newPlainText("Chat message", message.text)
                             clipboard.setPrimaryClip(clip)
                             Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                         }

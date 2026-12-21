@@ -80,6 +80,9 @@ import com.example.myrealtimechatapp.util.AudioPlayer
 import com.example.myrealtimechatapp.util.AudioRecorder
 import com.example.myrealtimechatapp.util.NetworkMonitor
 import com.example.myrealtimechatapp.data.ConversationRepository
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandDestructive
+import com.example.myrealtimechatapp.ui.theme.BrandOnline
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -293,7 +296,7 @@ fun ChatScreen(
 
                             Column {
                                 Text(
-                                    text = formattedRecipientName.ifEmpty { "Telegram Chat" },
+                                    text = formattedRecipientName.ifEmpty { "Conversation" },
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
                                     color = Color.White,
                                     maxLines = 1,
@@ -302,7 +305,7 @@ fun ChatScreen(
                                 Text(
                                     text = if (isOtherUserTyping) "✍️ typing..." else recipientOnlineStatus,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
-                                    color = if (recipientOnlineStatus.contains("online")) Color(0xFF4CAF50) else Color.White.copy(alpha = 0.85f)
+                                    color = if (recipientOnlineStatus.contains("online")) BrandOnline else Color.White.copy(alpha = 0.85f)
                                 )
                             }
                         }
@@ -355,7 +358,7 @@ fun ChatScreen(
                             )
                         }
 
-                        // Telegram ⁝ Options Menu Popup
+                        // Conversation options
                         DropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false }
@@ -460,7 +463,7 @@ fun ChatScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = TelegramBlue,
+                    containerColor = BrandBlue,
                     titleContentColor = Color.White
                 )
             )
@@ -482,7 +485,7 @@ fun ChatScreen(
                         Text(
                             text = "✏️ Editing message...",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TelegramBlue,
+                            color = BrandBlue,
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = { viewModel.cancelEditing() }) {
@@ -501,7 +504,7 @@ fun ChatScreen(
                             Text(
                                 text = "↩️ Reply to ${replyingMessage?.senderName}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = TelegramBlue
+                                color = BrandBlue
                             )
                             Text(
                                 text = replyingMessage?.text ?: "",
@@ -581,7 +584,7 @@ fun ChatScreen(
                     .padding(innerPadding)
                     .background(chatWallpaperBg)
             ) {
-                // Telegram Subtle Pattern Canvas Wallpaper Background
+                // Subtle social chat wallpaper
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val step = 40.dp.toPx()
                     for (x in 0..size.width.toInt() step step.toInt()) {
@@ -605,7 +608,7 @@ fun ChatScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFFD32F2F))
+                                .background(BrandDestructive)
                                 .padding(vertical = 8.dp, horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {

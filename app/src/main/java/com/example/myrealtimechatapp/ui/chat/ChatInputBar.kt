@@ -18,8 +18,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
 
-val TelegramBlue = Color(0xFF5088B9)
+val TelegramBlue = BrandBlue
 
 @Composable
 fun ChatInputBar(

@@ -79,7 +79,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.myrealtimechatapp.model.ChatGroup
 import com.example.myrealtimechatapp.model.User
-import com.example.myrealtimechatapp.ui.chat.TelegramBlue
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandDestructive
+import com.example.myrealtimechatapp.ui.theme.BrandSurfaceElevated
 import com.example.myrealtimechatapp.util.LanguageManager
 import kotlinx.coroutines.launch
 
@@ -144,7 +146,7 @@ fun UserListScreen(
                         value = contactInputText,
                         onValueChange = { contactInputText = it },
                         label = { Text("@username / Phone / Email") },
-                        leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = TelegramBlue) },
+                        leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = BrandBlue) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
@@ -182,18 +184,18 @@ fun UserListScreen(
         )
     }
 
-    // Telegram Side Navigation Drawer
+    // Branded navigation drawer
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = if (isDark) Color(0xFF17212B) else Color.White
+                drawerContainerColor = if (isDark) MaterialTheme.colorScheme.surface else BrandSurfaceElevated
             ) {
-                // Telegram Drawer User Profile Header
+                // Account profile header
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(TelegramBlue)
+                        .background(BrandBlue)
                         .padding(20.dp)
                 ) {
                     Column {
@@ -352,7 +354,7 @@ fun UserListScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = if (isDark) Color(0xFF1F2936) else TelegramBlue,
+                        containerColor = if (isDark) MaterialTheme.colorScheme.surface else BrandBlue,
                         titleContentColor = Color.White
                     )
                 )
@@ -360,7 +362,7 @@ fun UserListScreen(
             floatingActionButton = {
                 FloatingActionButton(
                     onClick = { showAddContactDialog = true },
-                    containerColor = TelegramBlue,
+                    containerColor = BrandBlue,
                     contentColor = Color.White,
                     shape = CircleShape
                 ) {
@@ -378,9 +380,9 @@ fun UserListScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                // Telegram Public Global Chat Row
+                // Featured public conversation
                 item {
-                    TelegramChatRow(
+                    BrandChatRow(
                         title = languageManager.getString("public_room_title", currentLanguage),
                         subtitle = languageManager.getString("public_room_subtitle", currentLanguage),
                         iconVector = Icons.Default.Group,
@@ -395,13 +397,13 @@ fun UserListScreen(
                         Text(
                             text = languageManager.getString("your_groups", currentLanguage),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = TelegramBlue,
+                            color = BrandBlue,
                             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
                         )
                     }
 
                     items(groups, key = { "group_${it.id}" }) { group ->
-                        TelegramChatRow(
+                        BrandChatRow(
                             title = group.name,
                             subtitle = group.description.ifEmpty { "${group.memberIds.size} members" },
                             iconVector = Icons.Default.Groups,
@@ -415,7 +417,7 @@ fun UserListScreen(
                     Text(
                         text = if (searchQuery.isNotBlank()) "Search Results:" else "Active Chats:",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = TelegramBlue,
+                        color = BrandBlue,
                         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
                     )
                 }
@@ -441,7 +443,7 @@ fun UserListScreen(
                             user.email.substringBefore("@")
                         }
 
-                        TelegramChatRow(
+                        BrandChatRow(
                             title = displayTitle,
                             subtitle = user.displayName.ifEmpty { if (user.phoneNumber.isNotEmpty()) user.phoneNumber else user.email },
                             avatarUrl = user.avatarUrl,
@@ -473,7 +475,7 @@ fun OutlinedTextFieldDefaultsColors() = OutlinedTextFieldDefaults.colors(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TelegramChatRow(
+fun BrandChatRow(
     title: String,
     subtitle: String,
     avatarUrl: String? = null,
@@ -503,7 +505,7 @@ fun TelegramChatRow(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape)
-                    .background(if (isPublic) TelegramBlue else MaterialTheme.colorScheme.primaryContainer),
+                    .background(if (isPublic) BrandBlue else MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 if (!avatarUrl.isNullOrEmpty()) {
@@ -553,7 +555,7 @@ fun TelegramChatRow(
         ) {
             DropdownMenuItem(
                 text = { Text("🗑 Remove Chat") },
-                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color.Red) },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = BrandDestructive) },
                 onClick = {
                     showMenu = false
                     onDeleteClick?.invoke()

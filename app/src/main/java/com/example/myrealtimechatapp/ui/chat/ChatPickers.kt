@@ -64,7 +64,7 @@ fun AttachmentMenu(
                 )
                 AttachmentOptionRow(
                     icon = Icons.Default.AttachMoney,
-                    title = "Telegram Payment",
+                    title = "Payment",
                     subtitle = "Send ETB via Telebirr / CBE",
                     onClick = { onDismiss(); onPaymentClick() }
                 )

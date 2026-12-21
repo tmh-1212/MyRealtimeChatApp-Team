@@ -16,6 +16,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.myrealtimechatapp.data.ChannelRepositoryImpl
 import com.example.myrealtimechatapp.data.PublicProfileRepositoryImpl
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandSurfaceElevated
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,7 +41,12 @@ fun DiscoveryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Discover") },
+                title = { Text("Discover", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = BrandBlue,
+                    titleContentColor = androidx.compose.ui.graphics.Color.White,
+                    navigationIconContentColor = androidx.compose.ui.graphics.Color.White
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -57,7 +67,8 @@ fun DiscoveryScreen(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 label = { Text("Search username or public channel") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
             )
             Spacer(modifier = Modifier.height(8.dp))
             Button(
@@ -83,7 +94,9 @@ fun DiscoveryScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 4.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
