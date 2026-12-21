@@ -173,6 +173,67 @@ service cloud.firestore {
       allow read: if false;
     }
 
+    match /scheduled_messages/{messageId} {
+      allow read: if signedIn() && request.auth.uid == resource.data.senderId;
+      allow create: if signedIn() && request.resource.data.senderId == request.auth.uid;
+      allow update: if signedIn() && request.auth.uid == resource.data.senderId;
+      allow delete: if signedIn() && request.auth.uid == resource.data.senderId;
+    }
+
+    match /drafts/{userId}/rooms/{roomId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /channels/{channelId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if signedIn()
+                    && (request.auth.uid == resource.data.ownerId
+                        || request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['subscriberCount']));
+      allow delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+
+      match /subscribers/{userId} {
+        allow read: if signedIn();
+        allow create, delete: if signedIn() && request.auth.uid == userId;
+      }
+      match /posts/{postId} {
+        allow read: if signedIn();
+        allow create, update, delete: if signedIn()
+          && request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId;
+        match /views/{userId} {
+          allow create: if signedIn() && request.auth.uid == userId;
+          allow read: if signedIn()
+            && request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId;
+        }
+      }
+    }
+
+    match /stories/{storyId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+      match /views/{userId} {
+        allow create: if signedIn() && request.auth.uid == userId;
+        allow read: if signedIn() && request.auth.uid == get(/databases/$(database)/documents/stories/$(storyId)).data.ownerId;
+      }
+    }
+
+    match /public_profiles/{userId} {
+      allow read: if true;
+      allow write: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /bots/{botId} {
+      allow read: if signedIn();
+      allow create, update, delete: if signedIn() && request.auth.uid == botId;
+    }
+
+    match /bot_callbacks/{callbackId} {
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+
     match /privacy/{userId} {
       allow read: if signedIn();
       allow write: if signedIn() && request.auth.uid == userId;

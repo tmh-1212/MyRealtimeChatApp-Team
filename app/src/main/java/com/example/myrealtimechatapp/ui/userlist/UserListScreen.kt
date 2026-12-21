@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
@@ -90,6 +91,7 @@ fun UserListScreen(
     onCreateGroupClick: () -> Unit,
     onProfileClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onDiscoverClick: () -> Unit = {},
     onSignOut: () -> Unit,
     viewModel: UserListViewModel = viewModel(),
     modifier: Modifier = Modifier
@@ -334,6 +336,13 @@ fun UserListScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onDiscoverClick) {
+                            Icon(
+                                imageVector = Icons.Default.Explore,
+                                contentDescription = "Discover",
+                                tint = Color.White
+                            )
+                        }
                         IconButton(onClick = { showSearchField = !showSearchField }) {
                             Icon(
                                 imageVector = if (showSearchField) Icons.Default.Close else Icons.Default.Search,

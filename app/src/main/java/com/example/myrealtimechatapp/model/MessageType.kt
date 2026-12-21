@@ -8,5 +8,7 @@ enum class MessageType {
     DOCUMENT,
     PAYMENT,
     STICKER,
-    CONTACT
+    CONTACT,
+    POLL,
+    STORY
 }

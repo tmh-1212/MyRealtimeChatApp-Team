@@ -86,6 +86,14 @@ class LocalStorageHelper(private val context: Context) {
         }
     }
 
+    fun saveDraft(chatRoomId: String, userId: String, text: String) {
+        prefs.edit().putString("draft_${chatRoomId}_$userId", text).apply()
+    }
+
+    fun getDraft(chatRoomId: String, userId: String): String {
+        return prefs.getString("draft_${chatRoomId}_$userId", "") ?: ""
+    }
+
     fun saveProfile(user: User) {
         try {
             val json = gson.toJson(user)

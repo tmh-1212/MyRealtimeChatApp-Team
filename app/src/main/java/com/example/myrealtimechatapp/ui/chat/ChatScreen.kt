@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -110,6 +112,10 @@ fun ChatScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInChatSearch by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+    var showPollCreator by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    var pollOption1 by remember { mutableStateOf("") }
+    var pollOption2 by remember { mutableStateOf("") }
     val conversationRepository = remember(context) { ConversationRepository(context) }
     var conversationPreference by remember(recipientId) {
         mutableStateOf(conversationRepository.getPreference(recipientId))
@@ -194,6 +200,47 @@ fun ChatScreen(
             onDismiss = { showContactPicker = false },
             onContactSelected = { name, phone ->
                 viewModel.sendContact(name, phone)
+            }
+        )
+    }
+
+    if (showPollCreator) {
+        AlertDialog(
+            onDismissRequest = { showPollCreator = false },
+            title = { Text("Create poll") },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pollQuestion,
+                        onValueChange = { pollQuestion = it },
+                        label = { Text("Question") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = pollOption1,
+                        onValueChange = { pollOption1 = it },
+                        label = { Text("Option 1") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = pollOption2,
+                        onValueChange = { pollOption2 = it },
+                        label = { Text("Option 2") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.sendPoll(pollQuestion, listOf(pollOption1, pollOption2), false)
+                    pollQuestion = ""
+                    pollOption1 = ""
+                    pollOption2 = ""
+                    showPollCreator = false
+                }) { Text("Send") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPollCreator = false }) { Text("Cancel") }
             }
         )
     }
@@ -345,6 +392,20 @@ fun ChatScreen(
                                 onClick = {
                                     showMoreMenu = false
                                     showInChatSearch = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("📊 Poll") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showPollCreator = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("⏰ Schedule in 1 minute") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.scheduleMessage(System.currentTimeMillis() + 60_000)
                                 }
                             )
                             DropdownMenuItem(
@@ -578,6 +639,10 @@ fun ChatScreen(
                                 onEditClick = { viewModel.startEditing(it) },
                                 onDeleteClick = { viewModel.deleteMessage(it.id) },
                                 onRetryClick = { viewModel.retryMessage(it) },
+                                onPinClick = { viewModel.togglePinned(it) },
+                                onForwardClick = { viewModel.forwardMessage(it) },
+                                onPollVote = { pollMessage, optionId -> viewModel.voteInPoll(pollMessage, optionId) },
+                                onPollClose = { viewModel.closePoll(it) },
                                 onReactionSelected = { emoji -> viewModel.toggleReaction(message.id, emoji) }
                             )
                         }

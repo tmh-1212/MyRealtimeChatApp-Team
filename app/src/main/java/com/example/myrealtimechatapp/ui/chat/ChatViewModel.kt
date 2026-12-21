@@ -16,6 +16,8 @@ import com.example.myrealtimechatapp.data.PrivacyRepository
 import com.example.myrealtimechatapp.data.PrivacyRepositoryImpl
 import com.example.myrealtimechatapp.model.ChatMessage
 import com.example.myrealtimechatapp.model.MessageType
+import com.example.myrealtimechatapp.model.PollData
+import com.example.myrealtimechatapp.model.PollOption
 import com.example.myrealtimechatapp.util.ImageCompressor
 import com.example.myrealtimechatapp.util.LocalStorageHelper
 import com.example.myrealtimechatapp.util.SoundFXHelper
@@ -111,6 +113,7 @@ class ChatViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             userRepository.setUserOnlineStatus(currentUserId, true)
             repository.markMessagesAsRead(currentChatRoomId, currentUserId)
+            repository.sendScheduledMessages(currentChatRoomId)
         }
 
         viewModelScope.launch {
@@ -154,10 +157,21 @@ class ChatViewModel(
                 _isOtherUserTyping.value = typing
             }
         }
+
+        viewModelScope.launch {
+            repository.getDraftFlow(currentChatRoomId, currentUserId).collect { draft ->
+                if (_editingMessage.value == null) {
+                    _inputText.value = draft
+                }
+            }
+        }
     }
 
     fun onInputTextChanged(text: String) {
         _inputText.value = text
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveDraft(currentChatRoomId, currentUserId, text)
+        }
 
         val hasText = text.isNotEmpty()
         if (hasText && !isCurrentlyTypingInFirestore) {
@@ -377,6 +391,76 @@ class ChatViewModel(
             } catch (e: Exception) {
                 Log.e("ChatViewModel", "Failed to retry message ${message.id}", e)
             }
+        }
+    }
+
+    fun forwardMessage(message: ChatMessage) {
+        viewModelScope.launch {
+            repository.forwardMessage(currentChatRoomId, message)
+        }
+    }
+
+    fun togglePinned(message: ChatMessage) {
+        viewModelScope.launch {
+            repository.setMessagePinned(currentChatRoomId, message.id, !message.isPinned)
+        }
+    }
+
+    fun scheduleMessage(sendAt: Long) {
+        val text = _inputText.value.trim()
+        if (text.isEmpty()) return
+        viewModelScope.launch {
+            repository.scheduleMessage(
+                currentChatRoomId,
+                ChatMessage(
+                    senderId = currentUserId,
+                    senderName = currentUserName,
+                    senderAvatarUrl = currentUserAvatarUrl,
+                    text = text,
+                    messageType = MessageType.TEXT,
+                    timestamp = System.currentTimeMillis()
+                ),
+                sendAt
+            )
+            _inputText.value = ""
+            repository.saveDraft(currentChatRoomId, currentUserId, "")
+        }
+    }
+
+    fun sendPoll(question: String, options: List<String>, allowMultiple: Boolean) {
+        if (question.isBlank() || options.size < 2) return
+        viewModelScope.launch {
+            val poll = PollData(
+                question = question.trim(),
+                options = options.filter { it.isNotBlank() }.mapIndexed { index, text ->
+                    PollOption(id = "option_$index", text = text.trim())
+                },
+                allowMultipleAnswers = allowMultiple
+            )
+            repository.sendMessage(
+                currentChatRoomId,
+                ChatMessage(
+                    senderId = currentUserId,
+                    senderName = currentUserName,
+                    senderAvatarUrl = currentUserAvatarUrl,
+                    text = question.trim(),
+                    messageType = MessageType.POLL,
+                    timestamp = System.currentTimeMillis(),
+                    poll = poll
+                )
+            )
+        }
+    }
+
+    fun voteInPoll(message: ChatMessage, optionId: String) {
+        viewModelScope.launch {
+            repository.voteInPoll(currentChatRoomId, message.id, optionId, currentUserId)
+        }
+    }
+
+    fun closePoll(message: ChatMessage) {
+        viewModelScope.launch {
+            repository.closePoll(currentChatRoomId, message.id)
         }
     }
 

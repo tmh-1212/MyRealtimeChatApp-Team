@@ -47,6 +47,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -102,6 +103,10 @@ fun MessageBubble(
     onDeleteClick: (ChatMessage) -> Unit = {},
     onRetryClick: (ChatMessage) -> Unit = {},
     onReactionSelected: (String) -> Unit = {},
+    onPinClick: (ChatMessage) -> Unit = {},
+    onForwardClick: (ChatMessage) -> Unit = {},
+    onPollVote: (ChatMessage, String) -> Unit = { _, _ -> },
+    onPollClose: (ChatMessage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -220,6 +225,22 @@ fun MessageBubble(
                             )
                         }
 
+                        if (!message.forwardedFromName.isNullOrEmpty()) {
+                            Text(
+                                text = "↪ Forwarded from ${message.forwardedFromName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TelegramAccentBlue
+                            )
+                        }
+
+                        if (message.isPinned) {
+                            Text(
+                                text = "📌 Pinned",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TelegramAccentBlue
+                            )
+                        }
+
                         // Quoted Telegram Reply Preview Box
                         if (!message.replyToText.isNullOrEmpty()) {
                             Row(
@@ -269,6 +290,52 @@ fun MessageBubble(
                                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                                         color = contentColor
                                     )
+                                }
+
+                                MessageType.POLL -> {
+                                    val poll = message.poll
+                                    if (poll == null) {
+                                        Text(text = message.text, color = contentColor)
+                                    } else {
+                                        Column(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isDark) Color(0xFF101B26) else Color(0xFFE3F2FD))
+                                                .padding(10.dp)
+                                        ) {
+                                            Text(
+                                                text = poll.question,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = contentColor
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            poll.options.forEach { option ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 3.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = !poll.closed) {
+                                                            onPollVote(message, option.id)
+                                                        }
+                                                        .background(contentColor.copy(alpha = 0.06f))
+                                                        .padding(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "${option.text} • ${option.voterIds.size}",
+                                                        modifier = Modifier.weight(1f),
+                                                        color = contentColor
+                                                    )
+                                                }
+                                            }
+                                            if (isMine && !poll.closed) {
+                                                TextButton(onClick = { onPollClose(message) }) {
+                                                    Text("Close poll")
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 MessageType.PAYMENT -> {
@@ -446,6 +513,14 @@ fun MessageBubble(
                                     }
                                 }
 
+                                MessageType.STORY -> {
+                                    Text(
+                                        text = "📖 Story",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentColor
+                                    )
+                                }
+
                                 MessageType.CONTACT -> {
                                     Row(
                                         modifier = Modifier
@@ -621,6 +696,20 @@ fun MessageBubble(
                         onClick = {
                             showMenu = false
                             onReplyClick(message)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (message.isPinned) "📌 Unpin" else "📌 Pin") },
+                        onClick = {
+                            showMenu = false
+                            onPinClick(message)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("↪️ Forward") },
+                        onClick = {
+                            showMenu = false
+                            onForwardClick(message)
                         }
                     )
                     DropdownMenuItem(

@@ -4,6 +4,8 @@ import com.example.myrealtimechatapp.MyApplication
 import com.example.myrealtimechatapp.model.ChatMessage
 import com.example.myrealtimechatapp.model.MessageType
 import com.example.myrealtimechatapp.model.MessageDeliveryStatus
+import com.example.myrealtimechatapp.model.PollData
+import com.example.myrealtimechatapp.model.PollOption
 import com.example.myrealtimechatapp.util.CryptoHelper
 import com.example.myrealtimechatapp.util.LocalStorageHelper
 import android.util.Log
@@ -36,6 +38,14 @@ interface ChatRepository {
     suspend fun setTypingStatus(chatRoomId: String, userId: String, isTyping: Boolean)
     fun getTypingStatusFlow(chatRoomId: String, otherUserId: String): Flow<Boolean>
     suspend fun setReaction(chatRoomId: String, messageId: String, emoji: String?, userId: String)
+    suspend fun forwardMessage(chatRoomId: String, sourceMessage: ChatMessage)
+    suspend fun setMessagePinned(chatRoomId: String, messageId: String, pinned: Boolean)
+    suspend fun scheduleMessage(chatRoomId: String, message: ChatMessage, sendAt: Long)
+    suspend fun sendScheduledMessages(chatRoomId: String)
+    suspend fun saveDraft(chatRoomId: String, userId: String, text: String)
+    fun getDraftFlow(chatRoomId: String, userId: String): Flow<String>
+    suspend fun voteInPoll(chatRoomId: String, messageId: String, optionId: String, userId: String)
+    suspend fun closePoll(chatRoomId: String, messageId: String)
 }
 
 class ChatRepositoryImpl : ChatRepository {
@@ -55,6 +65,7 @@ class ChatRepositoryImpl : ChatRepository {
     private val roomMessagesMap = mutableMapOf<String, MutableStateFlow<List<ChatMessage>>>()
     private val roomListeningSet = mutableSetOf<String>()
     private val mockTypingMap = mutableMapOf<String, MutableStateFlow<Boolean>>()
+    private val draftMap = mutableMapOf<String, MutableStateFlow<String>>()
 
     private fun getOrCreateRoomFlow(chatRoomId: String): MutableStateFlow<List<ChatMessage>> {
         return roomMessagesMap.getOrPut(chatRoomId) {
@@ -113,6 +124,30 @@ class ChatRepositoryImpl : ChatRepository {
                         } catch (_: Exception) {
                             MessageDeliveryStatus.SENT
                         }
+                        val forwardedFromName = doc.getString("forwardedFromName")
+                        val forwardedFromMessageId = doc.getString("forwardedFromMessageId")
+                        val isPinned = doc.getBoolean("isPinned") ?: false
+                        val scheduledAt = doc.getLong("scheduledAt")
+                        val disappearAfterSeconds = doc.getLong("disappearAfterSeconds")
+                        val expiresAt = doc.getLong("expiresAt")
+                        val pollData = (doc.get("poll") as? Map<*, *>)?.let { rawPoll ->
+                            val rawOptions = rawPoll["options"] as? List<*> ?: emptyList<Any>()
+                            val options = rawOptions.mapNotNull { raw ->
+                                val option = raw as? Map<*, *> ?: return@mapNotNull null
+                                val voterIds = (option["voterIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                                PollOption(
+                                    id = option["id"] as? String ?: "",
+                                    text = option["text"] as? String ?: "",
+                                    voterIds = voterIds
+                                )
+                            }
+                            PollData(
+                                question = rawPoll["question"] as? String ?: "",
+                                options = options,
+                                allowMultipleAnswers = rawPoll["allowMultipleAnswers"] as? Boolean ?: false,
+                                closed = rawPoll["closed"] as? Boolean ?: false
+                            )
+                        }
 
                         ChatMessage(
                             id = id,
@@ -132,9 +167,17 @@ class ChatRepositoryImpl : ChatRepository {
                             reactions = reactions,
                             deliveryStatus = deliveryStatus,
                             deliveredTo = deliveredTo,
-                            readBy = readBy
+                            readBy = readBy,
+                            forwardedFromName = forwardedFromName,
+                            forwardedFromMessageId = forwardedFromMessageId,
+                            isPinned = isPinned,
+                            scheduledAt = scheduledAt,
+                            disappearAfterSeconds = disappearAfterSeconds,
+                            expiresAt = expiresAt,
+                            poll = pollData
                         )
-                    }.sortedBy { it.timestamp }
+                    }.filter { it.expiresAt == null || it.expiresAt > System.currentTimeMillis() }
+                        .sortedBy { it.timestamp }
 
                     val flow = getOrCreateRoomFlow(chatRoomId)
                     val merged = (remoteMessages + flow.value)
@@ -194,7 +237,29 @@ class ChatRepositoryImpl : ChatRepository {
                 "replyToText" to encryptedReplyText,
                 "deliveryStatus" to "SENT",
                 "deliveredTo" to emptyMap<String, Long>(),
-                "readBy" to emptyMap<String, Long>()
+                "readBy" to emptyMap<String, Long>(),
+                "forwardedFromName" to newMsg.forwardedFromName,
+                "forwardedFromMessageId" to newMsg.forwardedFromMessageId,
+                "isPinned" to newMsg.isPinned,
+                "scheduledAt" to newMsg.scheduledAt,
+                "disappearAfterSeconds" to newMsg.disappearAfterSeconds,
+                "expiresAt" to (newMsg.disappearAfterSeconds?.let {
+                    newMsg.timestamp + it * 1000
+                } ?: newMsg.expiresAt),
+                "poll" to newMsg.poll?.let { poll ->
+                    mapOf(
+                        "question" to poll.question,
+                        "allowMultipleAnswers" to poll.allowMultipleAnswers,
+                        "closed" to poll.closed,
+                        "options" to poll.options.map { option ->
+                            mapOf(
+                                "id" to option.id,
+                                "text" to option.text,
+                                "voterIds" to option.voterIds
+                            )
+                        }
+                    )
+                }
             )
             firestore.collection("chat_rooms")
                 .document(chatRoomId)
@@ -436,5 +501,155 @@ class ChatRepositoryImpl : ChatRepository {
             Log.e("ChatRepository", "Error setting reaction for message $messageId: ${e.message}", e)
             throw e
         }
+    }
+
+    override suspend fun forwardMessage(chatRoomId: String, sourceMessage: ChatMessage) {
+        val forwarded = sourceMessage.copy(
+            id = UUID.randomUUID().toString(),
+            timestamp = System.currentTimeMillis(),
+            forwardedFromName = sourceMessage.senderName,
+            forwardedFromMessageId = sourceMessage.id,
+            isRead = false,
+            readBy = emptyMap(),
+            deliveredTo = emptyMap(),
+            deliveryStatus = MessageDeliveryStatus.SENDING
+        )
+        sendMessage(chatRoomId, forwarded)
+    }
+
+    override suspend fun setMessagePinned(chatRoomId: String, messageId: String, pinned: Boolean) {
+        val flow = getOrCreateRoomFlow(chatRoomId)
+        val updated = flow.value.map { message ->
+            if (message.id == messageId) message.copy(isPinned = pinned) else message
+        }
+        flow.value = updated
+        localStorageHelper.saveMessages(chatRoomId, updated)
+
+        if (isFirebaseAvailable) {
+            FirebaseFirestore.getInstance()
+                .collection("chat_rooms").document(chatRoomId)
+                .collection("messages").document(messageId)
+                .update("isPinned", pinned)
+                .await()
+        }
+    }
+
+    override suspend fun scheduleMessage(chatRoomId: String, message: ChatMessage, sendAt: Long) {
+        val scheduledId = UUID.randomUUID().toString()
+        val scheduled = message.copy(
+            id = scheduledId,
+            scheduledAt = sendAt,
+            deliveryStatus = MessageDeliveryStatus.SENDING
+        )
+        val flow = getOrCreateRoomFlow(chatRoomId)
+        flow.value = (flow.value + scheduled).distinctBy { it.id }.sortedBy { it.timestamp }
+        localStorageHelper.saveMessages(chatRoomId, flow.value)
+
+        if (isFirebaseAvailable) {
+            val data = hashMapOf(
+                "id" to scheduledId,
+                "chatRoomId" to chatRoomId,
+                "senderId" to scheduled.senderId,
+                "senderName" to scheduled.senderName,
+                "text" to scheduled.text,
+                "messageType" to scheduled.messageType.name,
+                "timestamp" to scheduled.timestamp,
+                "sendAt" to sendAt,
+                "mediaUrl" to scheduled.mediaUrl,
+                "status" to "SCHEDULED"
+            )
+            FirebaseFirestore.getInstance()
+                .collection("scheduled_messages").document(scheduledId)
+                .set(data)
+                .await()
+        }
+    }
+
+    override suspend fun sendScheduledMessages(chatRoomId: String) {
+        if (!isFirebaseAvailable) return
+        val now = System.currentTimeMillis()
+        val snapshot = FirebaseFirestore.getInstance()
+            .collection("scheduled_messages")
+            .whereEqualTo("chatRoomId", chatRoomId)
+            .whereEqualTo("status", "SCHEDULED")
+            .whereLessThanOrEqualTo("sendAt", now)
+            .get()
+            .await()
+
+        for (doc in snapshot.documents) {
+            val message = ChatMessage(
+                id = doc.id,
+                senderId = doc.getString("senderId") ?: "",
+                senderName = doc.getString("senderName") ?: "",
+                text = doc.getString("text") ?: "",
+                mediaUrl = doc.getString("mediaUrl"),
+                messageType = try {
+                    MessageType.valueOf(doc.getString("messageType") ?: "TEXT")
+                } catch (_: Exception) {
+                    MessageType.TEXT
+                },
+                timestamp = now
+            )
+            sendMessage(chatRoomId, message)
+            doc.reference.update(
+                mapOf("status" to "SENT", "sentAt" to now)
+            ).await()
+        }
+    }
+
+    override suspend fun saveDraft(chatRoomId: String, userId: String, text: String) {
+        localStorageHelper.saveDraft(chatRoomId, userId, text)
+        draftMap.getOrPut("${chatRoomId}_$userId") { MutableStateFlow(text) }.value = text
+
+        if (isFirebaseAvailable) {
+            FirebaseFirestore.getInstance()
+                .collection("drafts").document(userId)
+                .collection("rooms").document(chatRoomId)
+                .set(mapOf("text" to text, "updatedAt" to System.currentTimeMillis()))
+                .await()
+        }
+    }
+
+    override fun getDraftFlow(chatRoomId: String, userId: String): Flow<String> {
+        val key = "${chatRoomId}_$userId"
+        val localDraft = localStorageHelper.getDraft(chatRoomId, userId)
+        val flow = draftMap.getOrPut(key) { MutableStateFlow(localDraft) }
+        return flow.asStateFlow()
+    }
+
+    override suspend fun voteInPoll(chatRoomId: String, messageId: String, optionId: String, userId: String) {
+        if (!isFirebaseAvailable) return
+        val ref = FirebaseFirestore.getInstance()
+            .collection("chat_rooms").document(chatRoomId)
+            .collection("messages").document(messageId)
+        val snapshot = ref.get().await()
+        val pollMap = snapshot.get("poll") as? Map<*, *> ?: return
+        val closed = pollMap["closed"] as? Boolean ?: false
+        if (closed) return
+
+        @Suppress("UNCHECKED_CAST")
+        val rawOptions = pollMap["options"] as? List<Map<String, Any?>> ?: return
+        val options = rawOptions.map { raw ->
+            val voterIds = ((raw["voterIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList())
+                .toMutableList()
+            val id = raw["id"] as? String ?: ""
+            if (id == optionId) {
+                voterIds.remove(userId)
+                voterIds.add(userId)
+            } else {
+                voterIds.remove(userId)
+            }
+            raw + ("voterIds" to voterIds)
+        }
+        ref.update("poll.options", options).await()
+    }
+
+    override suspend fun closePoll(chatRoomId: String, messageId: String) {
+        if (!isFirebaseAvailable) return
+        FirebaseFirestore.getInstance()
+            .collection("chat_rooms").document(chatRoomId)
+            .collection("messages").document(messageId)
+            .update("poll.closed", true)
+            .await()
     }
 }

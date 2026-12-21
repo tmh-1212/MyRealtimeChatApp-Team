@@ -19,5 +19,12 @@ data class ChatMessage(
     val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
     val deliveredTo: Map<String, Long> = emptyMap(),
     val readBy: Map<String, Long> = emptyMap(),
-    val localError: String? = null
+    val localError: String? = null,
+    val forwardedFromName: String? = null,
+    val forwardedFromMessageId: String? = null,
+    val isPinned: Boolean = false,
+    val scheduledAt: Long? = null,
+    val disappearAfterSeconds: Long? = null,
+    val expiresAt: Long? = null,
+    val poll: PollData? = null
 )

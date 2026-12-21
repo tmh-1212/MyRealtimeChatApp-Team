@@ -44,6 +44,7 @@ import com.example.myrealtimechatapp.ui.settings.SettingsScreen
 import com.example.myrealtimechatapp.ui.settings.SettingsViewModel
 import com.example.myrealtimechatapp.ui.theme.MyRealtimeChatAppTheme
 import com.example.myrealtimechatapp.ui.userlist.UserListScreen
+import com.example.myrealtimechatapp.ui.discovery.DiscoveryScreen
 import com.example.myrealtimechatapp.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,11 +100,21 @@ fun MainContent(
     val currentUser by authViewModel.currentUser.collectAsState()
     val isUserLoggedIn by authViewModel.isUserLoggedIn.collectAsState()
 
+    LaunchedEffect(Unit) {
+        val activity = context as? ComponentActivity
+        val uri = activity?.intent?.data
+        if (uri != null) {
+            val target = uri.lastPathSegment ?: uri.host
+            Toast.makeText(context, "Opened ${uri.host}: $target", Toast.LENGTH_LONG).show()
+        }
+    }
+
     var selectedUser by remember { mutableStateOf<User?>(null) }
     var selectedGroup by remember { mutableStateOf<ChatGroup?>(null) }
     var isEditingProfile by remember { mutableStateOf(false) }
     var isCreatingGroup by remember { mutableStateOf(false) }
     var isViewingSettings by remember { mutableStateOf(false) }
+    var isDiscovering by remember { mutableStateOf(false) }
 
     val incomingCallState = remember { mutableStateOf<CallSession?>(null) }
     var pendingCallActionState by remember { mutableStateOf<PendingCallAction?>(null) }
@@ -345,7 +356,9 @@ fun MainContent(
     val isAuthenticated = isUserLoggedIn && currentUser != null
 
     if (isAuthenticated) {
-        if (isViewingSettings) {
+        if (isDiscovering) {
+            DiscoveryScreen(onBackClick = { isDiscovering = false })
+        } else if (isViewingSettings) {
             SettingsScreen(
                 onBackClick = { isViewingSettings = false },
                 viewModel = settingsViewModel
@@ -380,6 +393,7 @@ fun MainContent(
                 onCreateGroupClick = { isCreatingGroup = true },
                 onProfileClick = { isEditingProfile = true },
                 onSettingsClick = { isViewingSettings = true },
+                onDiscoverClick = { isDiscovering = true },
                 onSignOut = { authViewModel.signOut() }
             )
         } else {
