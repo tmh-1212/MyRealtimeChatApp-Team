@@ -13,33 +13,47 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.myrealtimechatapp.util.ThemeMode
 
 private val DarkColorScheme = darkColorScheme(
-    primary = TelegramBlue,
-    secondary = TelegramAccentBlue,
-    tertiary = TelegramAccentBlue,
-    background = TelegramDarkBg,
-    surface = TelegramDarkSurface,
+    primary = BrandBlue,
+    secondary = BrandCyan,
+    tertiary = BrandBlueStrong,
+    background = BrandDarkBackground,
+    surface = BrandDarkSurface,
+    surfaceContainer = BrandDarkSurfaceElevated,
+    surfaceVariant = BrandDarkSurfaceElevated,
+    primaryContainer = BrandBlueStrong,
+    secondaryContainer = Color(0xFF243A4A),
+    outline = Color(0xFF3A4652),
+    outlineVariant = Color(0xFF2A3540),
     onPrimary = Color.White,
     onSecondary = Color.White,
     onBackground = Color(0xFFF5F5F5),
-    onSurface = Color(0xFFF5F5F5)
+    onSurface = Color(0xFFF5F5F5),
+    onSurfaceVariant = Color(0xFFB4BFCA)
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = TelegramBlue,
-    secondary = TelegramAccentBlue,
-    tertiary = TelegramAccentBlue,
-    background = TelegramLightBg,
-    surface = Color.White,
+    primary = BrandBlue,
+    secondary = BrandCyan,
+    tertiary = BrandBlueStrong,
+    background = BrandSurface,
+    surface = BrandSurfaceElevated,
+    surfaceContainer = Color(0xFFF1F5F8),
+    surfaceVariant = Color(0xFFEAF0F4),
+    primaryContainer = BrandBlueSoft,
+    secondaryContainer = Color(0xFFE9F7FD),
+    outline = Color(0xFFD5DEE6),
+    outlineVariant = Color(0xFFE5EBF0),
     onPrimary = Color.White,
     onSecondary = Color.White,
-    onBackground = Color(0xFF111111),
-    onSurface = Color(0xFF111111)
+    onBackground = BrandInk,
+    onSurface = BrandInk,
+    onSurfaceVariant = BrandInkSoft
 )
 
 @Composable
 fun MyRealtimeChatAppTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {

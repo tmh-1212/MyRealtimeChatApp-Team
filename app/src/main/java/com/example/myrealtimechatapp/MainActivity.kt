@@ -29,6 +29,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.myrealtimechatapp.data.CallRepositoryImpl
+import com.example.myrealtimechatapp.data.DeviceSession
+import com.example.myrealtimechatapp.data.SessionRepositoryImpl
 import com.example.myrealtimechatapp.model.CallSession
 import com.example.myrealtimechatapp.model.CallStatus
 import com.example.myrealtimechatapp.model.CallType
@@ -39,14 +41,17 @@ import com.example.myrealtimechatapp.ui.auth.AuthViewModel
 import com.example.myrealtimechatapp.ui.call.CallActivity
 import com.example.myrealtimechatapp.ui.chat.ChatScreen
 import com.example.myrealtimechatapp.ui.group.CreateGroupScreen
+import com.example.myrealtimechatapp.ui.group.GroupManagementScreen
 import com.example.myrealtimechatapp.ui.profile.ProfileScreen
 import com.example.myrealtimechatapp.ui.settings.SettingsScreen
 import com.example.myrealtimechatapp.ui.settings.SettingsViewModel
 import com.example.myrealtimechatapp.ui.theme.MyRealtimeChatAppTheme
 import com.example.myrealtimechatapp.ui.userlist.UserListScreen
+import com.example.myrealtimechatapp.ui.discovery.DiscoveryScreen
 import com.example.myrealtimechatapp.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 import java.util.UUID
@@ -98,12 +103,48 @@ fun MainContent(
     val context = LocalContext.current
     val currentUser by authViewModel.currentUser.collectAsState()
     val isUserLoggedIn by authViewModel.isUserLoggedIn.collectAsState()
+    val sessionRepository = remember { SessionRepositoryImpl() }
+
+    LaunchedEffect(currentUser?.uid) {
+        val userId = currentUser?.uid ?: return@LaunchedEffect
+        val sessionId = SessionRepositoryImpl.currentSessionId(context)
+        try {
+            sessionRepository.registerSession(
+                DeviceSession(
+                    sessionId = sessionId,
+                    userId = userId,
+                    deviceName = SessionRepositoryImpl.currentDeviceName()
+                )
+            )
+            sessionRepository.getSessions(userId).collect { sessions ->
+                if (sessions.none { it.sessionId == sessionId }) {
+                    Toast.makeText(context, "This device session was revoked.", Toast.LENGTH_LONG).show()
+                    authViewModel.signOut()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Could not verify this device session.", e)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val activity = context as? ComponentActivity
+        val uri = activity?.intent?.data
+        if (uri != null) {
+            val target = uri.lastPathSegment ?: uri.host
+            Toast.makeText(context, "Opened ${uri.host}: $target", Toast.LENGTH_LONG).show()
+        }
+    }
 
     var selectedUser by remember { mutableStateOf<User?>(null) }
     var selectedGroup by remember { mutableStateOf<ChatGroup?>(null) }
     var isEditingProfile by remember { mutableStateOf(false) }
     var isCreatingGroup by remember { mutableStateOf(false) }
+    var isManagingGroup by remember { mutableStateOf(false) }
     var isViewingSettings by remember { mutableStateOf(false) }
+    var isDiscovering by remember { mutableStateOf(false) }
 
     val incomingCallState = remember { mutableStateOf<CallSession?>(null) }
     var pendingCallActionState by remember { mutableStateOf<PendingCallAction?>(null) }
@@ -345,7 +386,9 @@ fun MainContent(
     val isAuthenticated = isUserLoggedIn && currentUser != null
 
     if (isAuthenticated) {
-        if (isViewingSettings) {
+        if (isDiscovering) {
+            DiscoveryScreen(onBackClick = { isDiscovering = false })
+        } else if (isViewingSettings) {
             SettingsScreen(
                 onBackClick = { isViewingSettings = false },
                 viewModel = settingsViewModel
@@ -362,11 +405,18 @@ fun MainContent(
                     isCreatingGroup = false
                 }
             )
+        } else if (selectedGroup != null && isManagingGroup) {
+            GroupManagementScreen(
+                group = selectedGroup!!,
+                onBackClick = { isManagingGroup = false },
+                onGroupChanged = { selectedGroup = it }
+            )
         } else if (selectedGroup != null) {
             val group = selectedGroup!!
             ChatScreen(
                 recipientId = "group_${group.id}",
                 recipientName = "ðŸ‘¥ ${group.name}",
+                onManageGroupClick = { isManagingGroup = true },
                 onBackClick = { selectedGroup = null },
                 onSignOut = {
                     selectedGroup = null
@@ -380,6 +430,7 @@ fun MainContent(
                 onCreateGroupClick = { isCreatingGroup = true },
                 onProfileClick = { isEditingProfile = true },
                 onSettingsClick = { isViewingSettings = true },
+                onDiscoverClick = { isDiscovering = true },
                 onSignOut = { authViewModel.signOut() }
             )
         } else {

@@ -48,3 +48,9 @@ captures/
 # Exclude all backup variants
 *.backup*
 *.bak*
+
+# Node and Firebase emulator artifacts
+node_modules/
+firebase-debug.log
+firestore-debug.log
+*-debug.log

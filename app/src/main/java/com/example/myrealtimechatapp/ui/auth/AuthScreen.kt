@@ -68,7 +68,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.myrealtimechatapp.model.GlobalCountries
 import com.example.myrealtimechatapp.ui.components.HabeshaChatLogo
-import com.example.myrealtimechatapp.ui.components.HabeshaGreen
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandDarkBackground
+import com.example.myrealtimechatapp.ui.theme.BrandSurface
 import com.example.myrealtimechatapp.util.LanguageManager
 
 fun Context.findActivity(): Activity? {
@@ -113,7 +115,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = if (isDark) Color(0xFF0E1621) else Color(0xFFF4F4F5)
+        containerColor = if (isDark) BrandDarkBackground else BrandSurface
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -168,7 +170,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isLoginMode) HabeshaGreen else Color.Transparent)
+                        .background(if (isLoginMode) BrandBlue else Color.Transparent)
                         .clickable { viewModel.setLoginMode(true) }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
@@ -184,7 +186,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (!isLoginMode) HabeshaGreen else Color.Transparent)
+                        .background(if (!isLoginMode) BrandBlue else Color.Transparent)
                         .clickable { viewModel.setLoginMode(false) }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
@@ -205,7 +207,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 16.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -277,7 +279,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
                                 contentDescription = "Select Country",
-                                tint = HabeshaGreen
+                                tint = BrandBlue
                             )
                         }
                     }
@@ -326,7 +328,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                         Icon(
                             imageVector = Icons.Default.Phone,
                             contentDescription = null,
-                            tint = HabeshaGreen
+                            tint = BrandBlue
                         )
                     },
                     keyboardOptions = KeyboardOptions(
@@ -349,7 +351,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
-                            tint = HabeshaGreen
+                            tint = BrandBlue
                         )
                     },
                     visualTransformation = PasswordVisualTransformation(),
@@ -411,7 +413,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                             Text(
                                 text = languageManager.getString("forgot_password", currentLanguage),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = HabeshaGreen
+                                color = BrandBlue
                             )
                         }
                     }
@@ -420,7 +422,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                 Spacer(modifier = Modifier.height(16.dp))
 
                 if (isLoading) {
-                    CircularProgressIndicator(color = HabeshaGreen)
+                    CircularProgressIndicator(color = BrandBlue)
                 } else {
                     // Primary Action Button (Start Messaging vs Register Account)
                     Button(
@@ -434,9 +436,9 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = HabeshaGreen,
+                            containerColor = BrandBlue,
                             contentColor = Color.White
                         )
                     ) {
@@ -461,7 +463,7 @@ val isPhoneInput = emailOrPhone.isNotBlank() && !emailOrPhone.contains("@")
                         TextButton(onClick = viewModel::toggleAuthMode) {
                             Text(
                                 text = if (isLoginMode) "Create an Account" else "Already Registered?",
-                                color = HabeshaGreen,
+                                color = BrandBlue,
                                 fontWeight = FontWeight.Bold
                             )
                         }

@@ -22,9 +22,13 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             val currentUser = FirebaseAuth.getInstance().currentUser
             currentUser?.let { user ->
                 FirebaseFirestore.getInstance()
-                    .collection("users")
-                    .document(user.uid)
-                    .update("fcmToken", token)
+                    .collection("notification_tokens").document(user.uid)
+                    .collection("tokens").document(token)
+                    .set(mapOf(
+                        "token" to token,
+                        "platform" to "ANDROID",
+                        "updatedAt" to System.currentTimeMillis()
+                    ))
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -34,8 +38,17 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         try {
-            val title = message.notification?.title ?: message.data["title"] ?: "አዲስ መልእክት"
-            val body = message.notification?.body ?: message.data["body"] ?: "መልእክት ደርሶዎታል"
+            val showPreview = NotificationPreferences.showPreview(this)
+            val title = if (showPreview) {
+                message.notification?.title ?: message.data["title"] ?: "New message"
+            } else {
+                "New message"
+            }
+            val body = if (showPreview) {
+                message.notification?.body ?: message.data["body"] ?: "You received a message"
+            } else {
+                "You received a message"
+            }
 
             showNotification(title, body)
         } catch (e: Exception) {

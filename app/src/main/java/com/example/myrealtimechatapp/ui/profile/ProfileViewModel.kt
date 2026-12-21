@@ -59,13 +59,13 @@ class ProfileViewModel(
         if (localUser != null) {
             _displayName.value = localUser.displayName
             _username.value = if (localUser.username.isNotEmpty()) localUser.username else "@${localUser.displayName.lowercase().replace("\\s+".toRegex(), "")}"
-            _bio.value = if (localUser.bio.isNotEmpty()) localUser.bio else "Habesha Chat User"
+            _bio.value = if (localUser.bio.isNotEmpty()) localUser.bio else "Chat member"
             _avatarUrl.value = localUser.avatarUrl
         } else {
             val defaultName = userEmail.substringBefore("@")
             _displayName.value = defaultName
             _username.value = "@${defaultName.lowercase()}"
-            _bio.value = "Habesha Chat User"
+            _bio.value = "Chat member"
         }
 
         try {
@@ -148,7 +148,7 @@ class ProfileViewModel(
                     email = userEmail,
                     displayName = name.ifEmpty { userEmail.substringBefore("@") },
                     username = uname.ifEmpty { "@${name.lowercase().replace("\\s+".toRegex(), "")}" },
-                    bio = userBio.ifEmpty { "Habesha Chat User" },
+                    bio = userBio.ifEmpty { "Chat member" },
                     avatarUrl = _avatarUrl.value
                 )
 

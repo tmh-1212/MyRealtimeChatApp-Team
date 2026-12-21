@@ -2,8 +2,10 @@ package com.example.myrealtimechatapp.ui.userlist
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
@@ -56,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,11 +80,21 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.example.myrealtimechatapp.data.Story
+import com.example.myrealtimechatapp.data.ConversationRepository
 import com.example.myrealtimechatapp.model.ChatGroup
 import com.example.myrealtimechatapp.model.User
-import com.example.myrealtimechatapp.ui.chat.TelegramBlue
+import com.example.myrealtimechatapp.ui.story.StoriesViewModel
+import com.example.myrealtimechatapp.ui.story.StoriesStrip
+import com.example.myrealtimechatapp.ui.story.StoryComposerDialog
+import com.example.myrealtimechatapp.ui.story.StoryViewerDialog
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandDestructive
+import com.example.myrealtimechatapp.ui.theme.BrandSurfaceElevated
 import com.example.myrealtimechatapp.util.LanguageManager
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +104,7 @@ fun UserListScreen(
     onCreateGroupClick: () -> Unit,
     onProfileClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onDiscoverClick: () -> Unit = {},
     onSignOut: () -> Unit,
     viewModel: UserListViewModel = viewModel(),
     modifier: Modifier = Modifier
@@ -104,13 +119,41 @@ fun UserListScreen(
     val groups by viewModel.groups.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val myProfile by viewModel.myProfile.collectAsState()
+    val conversationRepository = remember(context) { ConversationRepository(context) }
+    val conversationPreferencesFlow = remember(viewModel.currentUserId) {
+        conversationRepository.getPreferencesFlow(viewModel.currentUserId)
+    }
+    val conversationPreferences by conversationPreferencesFlow
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(conversationRepository.getCachedPreferences(viewModel.currentUserId))
+            Toast.makeText(context, error.message ?: "Chat settings could not be synced.", Toast.LENGTH_SHORT).show()
+        }
+        .collectAsState(initial = conversationRepository.getCachedPreferences(viewModel.currentUserId))
+    val storiesViewModel: StoriesViewModel = viewModel()
+    val stories by storiesViewModel.stories.collectAsState()
+    val storyFeedError by storiesViewModel.feedError.collectAsState()
+    val isPublishingStory by storiesViewModel.isPublishing.collectAsState()
+    val storyOwnerId = storiesViewModel.currentUserId
+    val storyOwnerIds = remember(activeChats, storyOwnerId) {
+        (activeChats.map { it.id } + storyOwnerId).filter(String::isNotBlank).distinct()
+    }
+
+    LaunchedEffect(storyOwnerIds) {
+        storiesViewModel.observeStories(storyOwnerIds)
+    }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     var showSearchField by remember { mutableStateOf(false) }
+    var showArchivedChats by remember { mutableStateOf(false) }
     var showAddContactDialog by remember { mutableStateOf(false) }
     var contactInputText by remember { mutableStateOf("") }
+    var selectedStoryImage by remember { mutableStateOf<Uri?>(null) }
+    var storyPublishError by remember { mutableStateOf<String?>(null) }
+    var viewingStories by remember { mutableStateOf<List<Story>?>(null) }
+    var viewingOwnerName by remember { mutableStateOf("") }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -119,6 +162,46 @@ fun UserListScreen(
             viewModel.syncDeviceContacts(context)
             Toast.makeText(context, "✅ Synced Contacts", Toast.LENGTH_SHORT).show()
         }
+    }
+    val storyImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedStoryImage = uri
+            storyPublishError = null
+        }
+    }
+
+    selectedStoryImage?.let { imageUri ->
+        StoryComposerDialog(
+            imageUri = imageUri,
+            isPublishing = isPublishingStory,
+            error = storyPublishError,
+            onDismiss = {
+                selectedStoryImage = null
+                storyPublishError = null
+            },
+            onPublish = { caption ->
+                storiesViewModel.publishStory(imageUri, caption) { error ->
+                    if (error == null) {
+                        selectedStoryImage = null
+                        storyPublishError = null
+                        Toast.makeText(context, "Story shared", Toast.LENGTH_SHORT).show()
+                    } else {
+                        storyPublishError = error
+                    }
+                }
+            }
+        )
+    }
+
+    viewingStories?.let { selectedStories ->
+        StoryViewerDialog(
+            stories = selectedStories,
+            ownerName = viewingOwnerName,
+            onDismiss = { viewingStories = null },
+            onViewed = storiesViewModel::recordView
+        )
     }
 
     val publicChatRoom = User(
@@ -142,7 +225,7 @@ fun UserListScreen(
                         value = contactInputText,
                         onValueChange = { contactInputText = it },
                         label = { Text("@username / Phone / Email") },
-                        leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = TelegramBlue) },
+                        leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = BrandBlue) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
@@ -180,18 +263,18 @@ fun UserListScreen(
         )
     }
 
-    // Telegram Side Navigation Drawer
+    // Branded navigation drawer
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = if (isDark) Color(0xFF17212B) else Color.White
+                drawerContainerColor = if (isDark) MaterialTheme.colorScheme.surface else BrandSurfaceElevated
             ) {
-                // Telegram Drawer User Profile Header
+                // Account profile header
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(TelegramBlue)
+                        .background(BrandBlue)
                         .padding(20.dp)
                 ) {
                     Column {
@@ -334,6 +417,13 @@ fun UserListScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onDiscoverClick) {
+                            Icon(
+                                imageVector = Icons.Default.Explore,
+                                contentDescription = "Discover",
+                                tint = Color.White
+                            )
+                        }
                         IconButton(onClick = { showSearchField = !showSearchField }) {
                             Icon(
                                 imageVector = if (showSearchField) Icons.Default.Close else Icons.Default.Search,
@@ -343,7 +433,7 @@ fun UserListScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = if (isDark) Color(0xFF1F2936) else TelegramBlue,
+                        containerColor = if (isDark) MaterialTheme.colorScheme.surface else BrandBlue,
                         titleContentColor = Color.White
                     )
                 )
@@ -351,7 +441,7 @@ fun UserListScreen(
             floatingActionButton = {
                 FloatingActionButton(
                     onClick = { showAddContactDialog = true },
-                    containerColor = TelegramBlue,
+                    containerColor = BrandBlue,
                     contentColor = Color.White,
                     shape = CircleShape
                 ) {
@@ -362,16 +452,66 @@ fun UserListScreen(
                 }
             }
         ) { innerPadding ->
-            val displayUsers = if (searchQuery.isNotBlank()) allUsers else activeChats
+            val visibleActiveChats = activeChats
+                .filter { user ->
+                    val preference = conversationPreferences[user.id]
+                    preference?.deleted != true && preference?.archived == showArchivedChats
+                }
+                .sortedByDescending { conversationPreferences[it.id]?.pinned == true }
+            val archivedCount = activeChats.count { user ->
+                val preference = conversationPreferences[user.id]
+                preference?.archived == true && preference.deleted != true
+            } + groups.count { group ->
+                val preference = conversationPreferences["group_${group.id}"]
+                preference?.archived == true && preference.deleted != true
+            }
+            val displayUsers = if (searchQuery.isNotBlank()) allUsers else visibleActiveChats
+            val visibleGroups = groups.filter { group ->
+                val preference = conversationPreferences["group_${group.id}"]
+                preference?.deleted != true && preference?.archived == showArchivedChats
+            }.sortedByDescending { conversationPreferences["group_${it.id}"]?.pinned == true }
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                // Telegram Public Global Chat Row
                 item {
-                    TelegramChatRow(
+                    StoriesStrip(
+                        stories = stories,
+                        currentUserId = storyOwnerId,
+                        currentUser = myProfile,
+                        contacts = activeChats,
+                        onAddStory = {
+                            storyImagePickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onOpenStories = { selectedStories, ownerName ->
+                            viewingStories = selectedStories
+                            viewingOwnerName = ownerName
+                        }
+                    )
+                    storyFeedError?.let { error ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = error,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = storiesViewModel::retryStories) { Text("Retry") }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                }
+
+                // Featured public conversation
+                item {
+                    BrandChatRow(
                         title = languageManager.getString("public_room_title", currentLanguage),
                         subtitle = languageManager.getString("public_room_subtitle", currentLanguage),
                         iconVector = Icons.Default.Group,
@@ -381,18 +521,18 @@ fun UserListScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                 }
 
-                if (groups.isNotEmpty()) {
+                if (visibleGroups.isNotEmpty()) {
                     item {
                         Text(
                             text = languageManager.getString("your_groups", currentLanguage),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = TelegramBlue,
+                            color = BrandBlue,
                             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
                         )
                     }
 
-                    items(groups, key = { "group_${it.id}" }) { group ->
-                        TelegramChatRow(
+                    items(visibleGroups, key = { "group_${it.id}" }) { group ->
+                        BrandChatRow(
                             title = group.name,
                             subtitle = group.description.ifEmpty { "${group.memberIds.size} members" },
                             iconVector = Icons.Default.Groups,
@@ -403,18 +543,28 @@ fun UserListScreen(
                 }
 
                 item {
-                    Text(
-                        text = if (searchQuery.isNotBlank()) "Search Results:" else "Active Chats:",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = TelegramBlue,
-                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (searchQuery.isNotBlank()) "Search Results:" else if (showArchivedChats) "Archived Chats:" else "Active Chats:",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = BrandBlue,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (searchQuery.isBlank()) {
+                            TextButton(onClick = { showArchivedChats = !showArchivedChats }) {
+                                Text(if (showArchivedChats) "Back to chats" else "Archived ($archivedCount)")
+                            }
+                        }
+                    }
                 }
 
                 if (displayUsers.isEmpty()) {
                     item {
                         Text(
-                            text = if (searchQuery.isNotBlank()) "No matching registered users found." else "No active chats yet. Click ➕ to add a contact by @username, phone, or email!",
+                            text = if (searchQuery.isNotBlank()) "No matching registered users found." else if (showArchivedChats) "No archived chats." else "No active chats yet. Click ➕ to add a contact by @username, phone, or email!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp)
@@ -432,7 +582,7 @@ fun UserListScreen(
                             user.email.substringBefore("@")
                         }
 
-                        TelegramChatRow(
+                        BrandChatRow(
                             title = displayTitle,
                             subtitle = user.displayName.ifEmpty { if (user.phoneNumber.isNotEmpty()) user.phoneNumber else user.email },
                             avatarUrl = user.avatarUrl,
@@ -464,7 +614,7 @@ fun OutlinedTextFieldDefaultsColors() = OutlinedTextFieldDefaults.colors(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TelegramChatRow(
+fun BrandChatRow(
     title: String,
     subtitle: String,
     avatarUrl: String? = null,
@@ -494,7 +644,7 @@ fun TelegramChatRow(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape)
-                    .background(if (isPublic) TelegramBlue else MaterialTheme.colorScheme.primaryContainer),
+                    .background(if (isPublic) BrandBlue else MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 if (!avatarUrl.isNullOrEmpty()) {
@@ -544,7 +694,7 @@ fun TelegramChatRow(
         ) {
             DropdownMenuItem(
                 text = { Text("🗑 Remove Chat") },
-                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color.Red) },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = BrandDestructive) },
                 onClick = {
                     showMenu = false
                     onDeleteClick?.invoke()

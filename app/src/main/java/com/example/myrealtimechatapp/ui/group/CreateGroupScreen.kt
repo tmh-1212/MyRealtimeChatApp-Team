@@ -29,7 +29,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +56,9 @@ fun CreateGroupScreen(
     val selectedMemberIds by viewModel.selectedMemberIds.collectAsState()
     val availableUsers by viewModel.availableUsers.collectAsState()
     val isCreating by viewModel.isCreating.collectAsState()
+    val isJoining by viewModel.isJoining.collectAsState()
+    val error by viewModel.error.collectAsState()
+    var inviteCode by remember { mutableStateOf("") }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -82,6 +87,35 @@ fun CreateGroupScreen(
                 .padding(innerPadding)
                 .padding(16.dp)
         ) {
+            Text(
+                text = "Join a group",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = inviteCode,
+                    onValueChange = { inviteCode = it },
+                    label = { Text("Invite code") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = { viewModel.joinByInviteCode(inviteCode, onGroupCreated) },
+                    enabled = inviteCode.isNotBlank() && !isJoining
+                ) {
+                    if (isJoining) CircularProgressIndicator()
+                    else Text("Join")
+                }
+            }
+
+            error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+
             OutlinedTextField(
                 value = groupName,
                 onValueChange = { viewModel.onGroupNameChanged(it) },

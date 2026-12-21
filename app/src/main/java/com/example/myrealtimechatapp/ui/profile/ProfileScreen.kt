@@ -66,8 +66,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
-import com.example.myrealtimechatapp.ui.chat.TelegramBlue
 import com.example.myrealtimechatapp.util.LanguageManager
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandOnline
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,7 +133,7 @@ fun ProfileScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (isDark) Color(0xFF1F2936) else TelegramBlue,
+                    containerColor = if (isDark) MaterialTheme.colorScheme.surface else BrandBlue,
                     titleContentColor = Color.White
                 )
             )
@@ -146,7 +147,7 @@ fun ProfileScreen(
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Telegram Profile Header (Avatar + Username + Name + Online)
+            // Profile identity header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -157,7 +158,7 @@ fun ProfileScreen(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(CircleShape)
-                        .background(TelegramBlue)
+                        .background(BrandBlue)
                         .clickable {
                             avatarPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -189,7 +190,7 @@ fun ProfileScreen(
                     Text(
                         text = if (username.startsWith("@")) username else if (username.isNotEmpty()) "@$username" else "@${displayName.lowercase().replace("\\s+".toRegex(), "")}",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
-                        color = TelegramBlue
+                        color = BrandBlue
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -201,14 +202,14 @@ fun ProfileScreen(
                     Text(
                         text = "online",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color(0xFF4CAF50)
+                        color = BrandOnline
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Telegram 3 Pill Buttons Row (Set Photo | Edit Info | Settings)
+            // Profile actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -236,7 +237,7 @@ fun ProfileScreen(
                             imageVector = Icons.Default.CameraAlt,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = TelegramBlue
+                            tint = BrandBlue
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -255,7 +256,7 @@ fun ProfileScreen(
                         .clickable { isEditingFields = !isEditingFields },
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isEditingFields) TelegramBlue else if (isDark) Color(0xFF17212B) else Color(0xFFE8ECEF)
+                        containerColor = if (isEditingFields) BrandBlue else if (isDark) Color(0xFF17212B) else Color(0xFFE8ECEF)
                     )
                 ) {
                     Row(
@@ -267,7 +268,7 @@ fun ProfileScreen(
                             imageVector = Icons.Default.Edit,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = if (isEditingFields) Color.White else TelegramBlue
+                            tint = if (isEditingFields) Color.White else BrandBlue
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -298,7 +299,7 @@ fun ProfileScreen(
                             imageVector = Icons.Default.Settings,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = TelegramBlue
+                            tint = BrandBlue
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -327,7 +328,7 @@ fun ProfileScreen(
                         Text(
                             text = "✏️ Edit Profile Info:",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TelegramBlue,
+                            color = BrandBlue,
                             modifier = Modifier.padding(bottom = 12.dp)
                         )
 
@@ -335,7 +336,7 @@ fun ProfileScreen(
                             value = displayName,
                             onValueChange = { viewModel.onDisplayNameChanged(it) },
                             label = { Text(languageManager.getString("display_name_label", currentLanguage)) },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = TelegramBlue) },
+                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = BrandBlue) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
@@ -347,7 +348,7 @@ fun ProfileScreen(
                             value = username,
                             onValueChange = { viewModel.onUsernameChanged(it) },
                             label = { Text("Username (@username)") },
-                            leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = TelegramBlue) },
+                            leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = BrandBlue) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
@@ -359,7 +360,7 @@ fun ProfileScreen(
                             value = bio,
                             onValueChange = { viewModel.onBioChanged(it) },
                             label = { Text("Bio / Info") },
-                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = TelegramBlue) },
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = BrandBlue) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
@@ -387,7 +388,7 @@ fun ProfileScreen(
                         Icon(
                             imageVector = Icons.Default.Phone,
                             contentDescription = null,
-                            tint = TelegramBlue,
+                            tint = BrandBlue,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(16.dp))
@@ -417,13 +418,13 @@ fun ProfileScreen(
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = null,
-                            tint = TelegramBlue,
+                            tint = BrandBlue,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(16.dp))
                         Column {
                             Text(
-                                text = bio.ifEmpty { "Habesha Chat User" },
+                                text = bio.ifEmpty { "Chat member" },
                                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                 color = if (isDark) Color.White else Color.Black
                             )
@@ -447,7 +448,7 @@ fun ProfileScreen(
                         Icon(
                             imageVector = Icons.Default.AlternateEmail,
                             contentDescription = null,
-                            tint = TelegramBlue,
+                            tint = BrandBlue,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(16.dp))
@@ -455,7 +456,7 @@ fun ProfileScreen(
                             Text(
                                 text = if (username.startsWith("@")) username else if (username.isNotEmpty()) "@$username" else "@${displayName.lowercase().replace("\\s+".toRegex(), "")}",
                                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                                color = TelegramBlue
+                                color = BrandBlue
                             )
                             Text(
                                 text = "Username",
@@ -483,7 +484,7 @@ fun ProfileScreen(
                         .height(52.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = TelegramBlue,
+                        containerColor = BrandBlue,
                         contentColor = Color.White
                     )
                 ) {

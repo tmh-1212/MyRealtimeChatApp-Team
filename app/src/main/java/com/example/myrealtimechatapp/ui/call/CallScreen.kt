@@ -52,7 +52,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.myrealtimechatapp.model.CallStatus
 import com.example.myrealtimechatapp.model.CallType
-import com.example.myrealtimechatapp.ui.chat.TelegramBlue
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandOnline
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -79,7 +80,9 @@ fun CallScreen(
         }
     }
 
-    if (session == null || session?.status == CallStatus.ENDED || session?.status == CallStatus.REJECTED) {
+    if (session == null || session?.status == CallStatus.ENDED
+        || session?.status == CallStatus.REJECTED || session?.status == CallStatus.MISSED
+    ) {
         onCallEnded()
     }
 
@@ -100,6 +103,7 @@ fun CallScreen(
         CallStatus.CALLING -> "📞 Calling..."
         CallStatus.ACCEPTED -> "🟢 Connected ($durationText)"
         CallStatus.REJECTED -> "🔴 Call Rejected"
+        CallStatus.MISSED -> "🔴 Call Missed"
         CallStatus.ENDED -> "🔴 Call Ended"
         else -> "Calling..."
     }
@@ -157,7 +161,7 @@ fun CallScreen(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (session?.status == CallStatus.ACCEPTED) Color(0xFF4CAF50) else Color.LightGray
+                        color = if (session?.status == CallStatus.ACCEPTED) BrandOnline else Color.LightGray
                     )
 
                     if (session?.callType != CallType.VIDEO || !isVideoEnabled) {
@@ -168,7 +172,7 @@ fun CallScreen(
                                 .size(130.dp)
                                 .scale(if (session?.status == CallStatus.CALLING) pulseScale else 1f)
                                 .clip(CircleShape)
-                                .background(TelegramBlue),
+                                .background(BrandBlue),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

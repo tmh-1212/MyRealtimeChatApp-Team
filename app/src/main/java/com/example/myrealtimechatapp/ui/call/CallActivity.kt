@@ -86,7 +86,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
-private val CallTelegramBlue = Color(0xFF45ABDE)
+private val CallBrandBlue = Color(0xFF168ACD)
 
 class CallActivity : ComponentActivity() {
 
@@ -217,9 +217,11 @@ class CallActivity : ComponentActivity() {
             val currentStatus = callSessionState?.status
             val isAnsweredInFirestore = currentStatus == CallStatus.ACCEPTED
 
-            // REALTIME TERMINATION LISTENER: Close activity locally when exact callId status becomes ENDED or REJECTED
+            // Close locally when the exact call is rejected, missed, or ended.
             LaunchedEffect(currentStatus) {
-                if (currentStatus == CallStatus.ENDED || currentStatus == CallStatus.REJECTED) {
+                if (currentStatus == CallStatus.ENDED || currentStatus == CallStatus.REJECTED
+                    || currentStatus == CallStatus.MISSED
+                ) {
                     Log.d("CallActivity", "Observed status $currentStatus for callId $callId. Closing call locally.")
                     closeCallLocally()
                 }
@@ -534,7 +536,7 @@ fun CallScreenContent(
                         .padding(bottom = 120.dp, end = 20.dp)
                         .size(width = 110.dp, height = 150.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(CallTelegramBlue)
+                        .background(CallBrandBlue)
                         .border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
                 ) {
                     key("local_corner") {
@@ -586,7 +588,7 @@ fun CallScreenContent(
                                 .size(130.dp)
                                 .scale(if (!isCallAnswered) pulseScale else 1f)
                                 .clip(CircleShape)
-                                .background(CallTelegramBlue),
+                                .background(CallBrandBlue),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

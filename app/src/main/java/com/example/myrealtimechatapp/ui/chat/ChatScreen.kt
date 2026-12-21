@@ -3,6 +3,7 @@ package com.example.myrealtimechatapp.ui.chat
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
@@ -42,6 +44,9 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +63,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +83,14 @@ import com.example.myrealtimechatapp.model.CallType
 import com.example.myrealtimechatapp.util.AudioPlayer
 import com.example.myrealtimechatapp.util.AudioRecorder
 import com.example.myrealtimechatapp.util.NetworkMonitor
+import com.example.myrealtimechatapp.data.ConversationRepository
+import com.example.myrealtimechatapp.data.ConversationPreference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import com.example.myrealtimechatapp.ui.theme.BrandBlue
+import com.example.myrealtimechatapp.ui.theme.BrandDestructive
+import com.example.myrealtimechatapp.ui.theme.BrandOnline
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,6 +99,7 @@ fun ChatScreen(
     recipientId: String,
     recipientName: String,
     onCallClick: (CallType) -> Unit = {},
+    onManageGroupClick: () -> Unit = {},
     onBackClick: () -> Unit = {},
     onSignOut: () -> Unit = {},
     viewModel: ChatViewModel = viewModel(),
@@ -102,15 +117,56 @@ fun ChatScreen(
     val isOtherUserTyping by viewModel.isOtherUserTyping.collectAsState()
     val editingMessage by viewModel.editingMessage.collectAsState()
     val replyingMessage by viewModel.replyingMessage.collectAsState()
+    val sendError by viewModel.sendError.collectAsState()
+    val isLoadingOlder by viewModel.isLoadingOlder.collectAsState()
     val listState = rememberLazyListState()
+    var lastKnownMessageCount by remember(recipientId) { mutableStateOf(0) }
 
     var showPaymentModal by remember { mutableStateOf(false) }
     var showContactPicker by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInChatSearch by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+    var showPollCreator by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    var pollOption1 by remember { mutableStateOf("") }
+    var pollOption2 by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val conversationRepository = remember(context) { ConversationRepository(context) }
+    var conversationPreference by remember(viewModel.currentUserId, recipientId) {
+        mutableStateOf(conversationRepository.getPreference(viewModel.currentUserId, recipientId))
+    }
 
     val isNetworkConnected by remember { NetworkMonitor.observeNetwork(context) }.collectAsState(initial = true)
+
+    LaunchedEffect(viewModel.currentUserId, recipientId) {
+        conversationRepository.getPreferenceFlow(viewModel.currentUserId, recipientId)
+            .catch { failure ->
+                if (failure is CancellationException) throw failure
+                Log.e("ChatScreen", "Failed to observe conversation preferences.", failure)
+                Toast.makeText(context, "Conversation settings could not be synced.", Toast.LENGTH_SHORT).show()
+            }
+            .collect { conversationPreference = it }
+    }
+
+    fun saveConversationPreference(updated: ConversationPreference, onSuccess: (() -> Unit)? = null) {
+        scope.launch {
+            try {
+                conversationRepository.updatePreference(viewModel.currentUserId, updated)
+                conversationPreference = updated
+                onSuccess?.invoke()
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                Log.e("ChatScreen", "Failed to update conversation preferences.", failure)
+                Toast.makeText(
+                    context,
+                    failure.message ?: "Conversation settings could not be saved.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     val audioRecorder = remember { AudioRecorder(context) }
     val audioPlayer = remember { AudioPlayer(context) }
@@ -135,7 +191,19 @@ fun ChatScreen(
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
-        uri?.let { viewModel.sendImageUri(context, it) }
+        uri?.let {
+            if (context.contentResolver.getType(it)?.startsWith("video/") == true) {
+                viewModel.sendVideoUri(context, it)
+            } else {
+                viewModel.sendImageUri(context, it)
+            }
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let { viewModel.sendDocumentUri(context, it) }
     }
 
     // Audio Permission Launcher
@@ -161,10 +229,22 @@ fun ChatScreen(
         }
     }
 
-    // Fast, lightweight scroll to latest message when a new message arrives
+    // Keep the latest message in view for new activity without jumping during history paging.
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.scrollToItem(messages.size - 1)
+            val isInitialLoad = lastKnownMessageCount == 0
+            val lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val wasNearBottom = lastVisibleIndex >= lastKnownMessageCount - 3
+            if (isInitialLoad || wasNearBottom) {
+                listState.scrollToItem(messages.size - 1)
+            }
+            lastKnownMessageCount = messages.size
+        }
+    }
+
+    LaunchedEffect(listState.firstVisibleItemIndex, messages.size) {
+        if (listState.firstVisibleItemIndex <= 1 && messages.isNotEmpty()) {
+            viewModel.loadOlderMessages()
         }
     }
 
@@ -183,6 +263,47 @@ fun ChatScreen(
             onDismiss = { showContactPicker = false },
             onContactSelected = { name, phone ->
                 viewModel.sendContact(name, phone)
+            }
+        )
+    }
+
+    if (showPollCreator) {
+        AlertDialog(
+            onDismissRequest = { showPollCreator = false },
+            title = { Text("Create poll") },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pollQuestion,
+                        onValueChange = { pollQuestion = it },
+                        label = { Text("Question") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = pollOption1,
+                        onValueChange = { pollOption1 = it },
+                        label = { Text("Option 1") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = pollOption2,
+                        onValueChange = { pollOption2 = it },
+                        label = { Text("Option 2") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.sendPoll(pollQuestion, listOf(pollOption1, pollOption2), false)
+                    pollQuestion = ""
+                    pollOption1 = ""
+                    pollOption2 = ""
+                    showPollCreator = false
+                }) { Text("Send") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPollCreator = false }) { Text("Cancel") }
             }
         )
     }
@@ -235,7 +356,7 @@ fun ChatScreen(
 
                             Column {
                                 Text(
-                                    text = formattedRecipientName.ifEmpty { "Telegram Chat" },
+                                    text = formattedRecipientName.ifEmpty { "Conversation" },
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
                                     color = Color.White,
                                     maxLines = 1,
@@ -244,7 +365,7 @@ fun ChatScreen(
                                 Text(
                                     text = if (isOtherUserTyping) "✍️ typing..." else recipientOnlineStatus,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
-                                    color = if (recipientOnlineStatus.contains("online")) Color(0xFF4CAF50) else Color.White.copy(alpha = 0.85f)
+                                    color = if (recipientOnlineStatus.contains("online")) BrandOnline else Color.White.copy(alpha = 0.85f)
                                 )
                             }
                         }
@@ -297,17 +418,52 @@ fun ChatScreen(
                             )
                         }
 
-                        // Telegram ⁝ Options Menu Popup
+                        // Conversation options
                         DropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false }
                         ) {
+                            if (recipientId.startsWith("group_")) {
+                                DropdownMenuItem(
+                                    text = { Text("Manage group") },
+                                    leadingIcon = { Icon(Icons.Default.Groups, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onManageGroupClick()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text("🔇 Mute") },
+                                text = { Text(if (conversationPreference.muted) "🔔 Unmute" else "🔇 Mute") },
                                 leadingIcon = { Icon(Icons.Default.NotificationsOff, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
-                                    Toast.makeText(context, "Muted notifications", Toast.LENGTH_SHORT).show()
+                                    val muted = !conversationPreference.muted
+                                    saveConversationPreference(conversationPreference.copy(muted = muted)) {
+                                        Toast.makeText(
+                                            context,
+                                            if (muted) "Conversation muted" else "Conversation unmuted",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (conversationPreference.pinned) "📌 Unpin" else "📌 Pin") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    saveConversationPreference(
+                                        conversationPreference.copy(pinned = !conversationPreference.pinned)
+                                    )
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (conversationPreference.archived) "Unarchive" else "Archive") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    saveConversationPreference(
+                                        conversationPreference.copy(archived = !conversationPreference.archived)
+                                    )
                                 }
                             )
                             DropdownMenuItem(
@@ -316,6 +472,20 @@ fun ChatScreen(
                                 onClick = {
                                     showMoreMenu = false
                                     showInChatSearch = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("📊 Poll") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showPollCreator = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("⏰ Schedule in 1 minute") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.scheduleMessage(System.currentTimeMillis() + 60_000)
                                 }
                             )
                             DropdownMenuItem(
@@ -331,14 +501,44 @@ fun ChatScreen(
                                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color.Red) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onBackClick()
+                                    saveConversationPreference(conversationPreference.copy(deleted = true), onBackClick)
                                 }
                             )
+                            if (!recipientId.startsWith("group_") && recipientId != "public_global_room") {
+                                DropdownMenuItem(
+                                    text = { Text("🚫 Block user") },
+                                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = Color.Red) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.blockRecipient { success ->
+                                            Toast.makeText(
+                                                context,
+                                                if (success) "User blocked" else "Could not block user",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("⚠ Report user") },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.reportRecipient("User reported from chat") { success ->
+                                            Toast.makeText(
+                                                context,
+                                                if (success) "Report submitted" else "Could not submit report",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = TelegramBlue,
+                    containerColor = BrandBlue,
                     titleContentColor = Color.White
                 )
             )
@@ -349,6 +549,20 @@ fun ChatScreen(
                     .navigationBarsPadding()
                     .imePadding()
             ) {
+                sendError?.let { error ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = error,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = viewModel::clearSendError) { Text("Dismiss") }
+                    }
+                }
                 if (editingMessage != null) {
                     Row(
                         modifier = Modifier
@@ -360,7 +574,7 @@ fun ChatScreen(
                         Text(
                             text = "✏️ Editing message...",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TelegramBlue,
+                            color = BrandBlue,
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = { viewModel.cancelEditing() }) {
@@ -379,7 +593,7 @@ fun ChatScreen(
                             Text(
                                 text = "↩️ Reply to ${replyingMessage?.senderName}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = TelegramBlue
+                                color = BrandBlue
                             )
                             Text(
                                 text = replyingMessage?.text ?: "",
@@ -404,11 +618,11 @@ fun ChatScreen(
                     onSendClicked = viewModel::sendMessage,
                     onImageClicked = {
                         imagePickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                         )
                     },
                     onDocumentClicked = {
-                        Toast.makeText(context, "📄 Document attachment supported", Toast.LENGTH_SHORT).show()
+                        documentPickerLauncher.launch(arrayOf("*/*"))
                     },
                     onContactClicked = {
                         showContactPicker = true
@@ -459,7 +673,7 @@ fun ChatScreen(
                     .padding(innerPadding)
                     .background(chatWallpaperBg)
             ) {
-                // Telegram Subtle Pattern Canvas Wallpaper Background
+                // Subtle social chat wallpaper
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val step = 40.dp.toPx()
                     for (x in 0..size.width.toInt() step step.toInt()) {
@@ -483,7 +697,7 @@ fun ChatScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFFD32F2F))
+                                .background(BrandDestructive)
                                 .padding(vertical = 8.dp, horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -502,6 +716,16 @@ fun ChatScreen(
                             .fillMaxSize()
                             .padding(vertical = 4.dp)
                     ) {
+                        if (isLoadingOlder) {
+                            item(key = "older_messages_loading") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        }
                         itemsIndexed(filteredMessages, key = { _, msg -> msg.id }) { index, message ->
                             val nextMessage = filteredMessages.getOrNull(index + 1)
                             val isLastInGroup = nextMessage == null || nextMessage.senderId != message.senderId
@@ -516,6 +740,11 @@ fun ChatScreen(
                                 onReplyClick = { viewModel.startReply(it) },
                                 onEditClick = { viewModel.startEditing(it) },
                                 onDeleteClick = { viewModel.deleteMessage(it.id) },
+                                onRetryClick = { viewModel.retryMessage(it) },
+                                onPinClick = { viewModel.togglePinned(it) },
+                                onForwardClick = { viewModel.forwardMessage(it) },
+                                onPollVote = { pollMessage, optionId -> viewModel.voteInPoll(pollMessage, optionId) },
+                                onPollClose = { viewModel.closePoll(it) },
                                 onReactionSelected = { emoji -> viewModel.toggleReaction(message.id, emoji) }
                             )
                         }

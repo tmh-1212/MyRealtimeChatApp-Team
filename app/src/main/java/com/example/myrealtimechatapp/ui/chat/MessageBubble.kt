@@ -1,9 +1,13 @@
 package com.example.myrealtimechatapp.ui.chat
 
+import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
 import android.util.Base64
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -46,6 +51,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.myrealtimechatapp.model.ChatMessage
+import com.example.myrealtimechatapp.model.MessageDeliveryStatus
 import com.example.myrealtimechatapp.model.MessageType
 import com.example.myrealtimechatapp.util.AudioPlayer
 import java.text.SimpleDateFormat
@@ -72,19 +79,41 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-// Telegram Authentic Color Palette
-val TelegramDarkBg = Color(0xFF0E1621)
-val TelegramDarkSentBubble = Color(0xFF2B5278)
-val TelegramDarkReceivedBubble = Color(0xFF182533)
+// International social chat palette
+val TelegramDarkBg = Color(0xFF0D141C)
+val TelegramDarkSentBubble = Color(0xFF0877B9)
+val TelegramDarkReceivedBubble = Color(0xFF17212B)
 val TelegramDarkText = Color(0xFFF5F5F5)
 
 val TelegramLightBg = Color(0xFFE6EBEF)
-val TelegramLightSentBubble = Color(0xFFEEFFDE)
+val TelegramLightSentBubble = Color(0xFFDFF2FC)
 val TelegramLightReceivedBubble = Color(0xFFFFFFFF)
 val TelegramLightText = Color(0xFF000000)
 
-val TelegramAccentBlue = Color(0xFF45ABDE)
-val TelegramCheckGreen = Color(0xFF4CAF50)
+val TelegramAccentBlue = Color(0xFF168ACD)
+val TelegramCheckGreen = Color(0xFF35C759)
+
+private fun downloadAttachment(context: Context, url: String?, name: String) {
+    if (url.isNullOrBlank() || !url.startsWith("https://")) {
+        Toast.makeText(context, "This attachment cannot be downloaded.", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    try {
+        val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100).ifBlank { "attachment" }
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(safeName)
+            .setDescription("Downloading attachment")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        manager.enqueue(request)
+        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
+    } catch (failure: Exception) {
+        Log.e("MessageBubble", "Could not start attachment download.", failure)
+        Toast.makeText(context, "Download could not be started.", Toast.LENGTH_SHORT).show()
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -98,7 +127,12 @@ fun MessageBubble(
     onReplyClick: (ChatMessage) -> Unit = {},
     onEditClick: (ChatMessage) -> Unit = {},
     onDeleteClick: (ChatMessage) -> Unit = {},
+    onRetryClick: (ChatMessage) -> Unit = {},
     onReactionSelected: (String) -> Unit = {},
+    onPinClick: (ChatMessage) -> Unit = {},
+    onForwardClick: (ChatMessage) -> Unit = {},
+    onPollVote: (ChatMessage, String) -> Unit = { _, _ -> },
+    onPollClose: (ChatMessage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -217,6 +251,22 @@ fun MessageBubble(
                             )
                         }
 
+                        if (!message.forwardedFromName.isNullOrEmpty()) {
+                            Text(
+                                text = "↪ Forwarded from ${message.forwardedFromName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TelegramAccentBlue
+                            )
+                        }
+
+                        if (message.isPinned) {
+                            Text(
+                                text = "📌 Pinned",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TelegramAccentBlue
+                            )
+                        }
+
                         // Quoted Telegram Reply Preview Box
                         if (!message.replyToText.isNullOrEmpty()) {
                             Row(
@@ -268,6 +318,52 @@ fun MessageBubble(
                                     )
                                 }
 
+                                MessageType.POLL -> {
+                                    val poll = message.poll
+                                    if (poll == null) {
+                                        Text(text = message.text, color = contentColor)
+                                    } else {
+                                        Column(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isDark) Color(0xFF101B26) else Color(0xFFE3F2FD))
+                                                .padding(10.dp)
+                                        ) {
+                                            Text(
+                                                text = poll.question,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = contentColor
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            poll.options.forEach { option ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 3.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = !poll.closed) {
+                                                            onPollVote(message, option.id)
+                                                        }
+                                                        .background(contentColor.copy(alpha = 0.06f))
+                                                        .padding(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "${option.text} • ${option.voterIds.size}",
+                                                        modifier = Modifier.weight(1f),
+                                                        color = contentColor
+                                                    )
+                                                }
+                                            }
+                                            if (isMine && !poll.closed) {
+                                                TextButton(onClick = { onPollClose(message) }) {
+                                                    Text("Close poll")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 MessageType.PAYMENT -> {
                                     Column(
                                         modifier = Modifier
@@ -284,7 +380,7 @@ fun MessageBubble(
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "💸 Telegram Transfer",
+                                                text = "Payment",
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20)
                                             )
@@ -303,6 +399,9 @@ fun MessageBubble(
                                 MessageType.DOCUMENT -> {
                                     Row(
                                         modifier = Modifier
+                                            .clickable {
+                                                downloadAttachment(context, message.mediaUrl, message.text)
+                                            }
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (isDark) Color(0xFF101B26) else Color(0xFFE3F2FD))
                                             .padding(8.dp),
@@ -321,6 +420,11 @@ fun MessageBubble(
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = contentColor
                                             )
+                                            Text(
+                                                text = "Tap to download",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
                                         }
                                     }
                                 }
@@ -332,6 +436,9 @@ fun MessageBubble(
                                             contentDescription = "Shared Image",
                                             modifier = Modifier
                                                 .size(220.dp)
+                                                .clickable {
+                                                    downloadAttachment(context, message.mediaUrl, "shared_image")
+                                                }
                                                 .clip(RoundedCornerShape(8.dp)),
                                             contentScale = ContentScale.Crop
                                         )
@@ -350,6 +457,17 @@ fun MessageBubble(
                                             )
                                         }
                                     }
+                                }
+
+                                MessageType.VIDEO -> {
+                                    Text(
+                                        text = "🎬 ${message.text.ifEmpty { "Video" }} • Tap to download",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentColor,
+                                        modifier = Modifier.clickable {
+                                            downloadAttachment(context, message.mediaUrl, message.text.ifEmpty { "video.mp4" })
+                                        }
+                                    )
                                 }
 
                                 MessageType.AUDIO -> {
@@ -433,6 +551,14 @@ fun MessageBubble(
                                     } else {
                                         Text(text = "🌟 Sticker", color = contentColor)
                                     }
+                                }
+
+                                MessageType.STORY -> {
+                                    Text(
+                                        text = "📖 Story",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentColor
+                                    )
                                 }
 
                                 MessageType.CONTACT -> {
@@ -541,7 +667,23 @@ fun MessageBubble(
 
                             if (isMine && !message.isDeleted) {
                                 Spacer(modifier = Modifier.width(3.dp))
-                                if (message.isRead) {
+                                if (message.deliveryStatus == MessageDeliveryStatus.FAILED) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Retry failed message",
+                                        tint = Color(0xFFFFB74D),
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable { onRetryClick(message) }
+                                    )
+                                } else if (message.deliveryStatus == MessageDeliveryStatus.SENDING) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = "Sending",
+                                        tint = contentColor.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else if (message.deliveryStatus == MessageDeliveryStatus.READ || message.isRead || message.readBy.isNotEmpty()) {
                                     Icon(
                                         imageVector = Icons.Default.DoneAll,
                                         contentDescription = "Read",
@@ -597,12 +739,26 @@ fun MessageBubble(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text(if (message.isPinned) "📌 Unpin" else "📌 Pin") },
+                        onClick = {
+                            showMenu = false
+                            onPinClick(message)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("↪️ Forward") },
+                        onClick = {
+                            showMenu = false
+                            onForwardClick(message)
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("📋 Copy") },
                         leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
                         onClick = {
                             showMenu = false
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("Telegram Message", message.text)
+                            val clip = ClipData.newPlainText("Chat message", message.text)
                             clipboard.setPrimaryClip(clip)
                             Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                         }

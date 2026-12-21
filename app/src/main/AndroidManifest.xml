@@ -50,6 +50,14 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="realtimechat" android:host="profile" />
+                <data android:scheme="realtimechat" android:host="channel" />
+                <data android:scheme="realtimechat" android:host="invite" />
+            </intent-filter>
         </activity>
     </application>
 

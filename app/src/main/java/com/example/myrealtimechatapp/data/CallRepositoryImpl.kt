@@ -213,6 +213,23 @@ class CallRepositoryImpl : CallRepository {
 
                         Log.d("CallRepositoryDiag", "3. Snapshot received: docCount=${snapshot.documents.size}, isFromCache=${snapshot.metadata.isFromCache}")
                         val now = System.currentTimeMillis()
+                        snapshot.documents.forEach { doc ->
+                            val timestamp = doc.getLong("timestamp") ?: return@forEach
+                            if (now - timestamp < 45000L) return@forEach
+
+                            firestore.runTransaction { transaction ->
+                                val currentCall = transaction.get(doc.reference)
+                                if (currentCall.getString("status") == CallStatus.CALLING.name
+                                    && currentCall.getString("receiverId") == currentUserId
+                                    && (currentCall.getLong("timestamp") ?: Long.MAX_VALUE) <= now - 45000L
+                                ) {
+                                    transaction.update(doc.reference, "status", CallStatus.MISSED.name)
+                                }
+                            }.addOnFailureListener { e ->
+                                Log.e("CallRepository", "Failed to mark expired call ${doc.id} as missed", e)
+                            }
+                        }
+
                         val maxTimestamp = snapshot.documents.maxOfOrNull { it.getLong("timestamp") ?: 0L } ?: 0L
 
                         // Diagnostic evaluation pre-pass (Exact production expressions, zero side-effects)
@@ -227,7 +244,7 @@ class CallRepositoryImpl : CallRepository {
                             val diffMs = now - timestamp
                             val isNewest = (timestamp == maxTimestamp) && (timestamp != 0L)
 
-                            val isRecentCall = (now - timestamp) < 45000L
+                            val isRecentCall = diffMs in 0..44999L
 
                             val isNotMeCalling = cId != currentUserId.lowercase() && 
                                     (cleanEmail.isEmpty() || cId != cleanEmail) && 
@@ -253,7 +270,7 @@ class CallRepositoryImpl : CallRepository {
                             val room = (doc.getString("chatRoomId") ?: "").lowercase().trim()
                             val timestamp = doc.getLong("timestamp") ?: 0L
 
-                            val isRecentCall = (now - timestamp) < 45000L
+                            val isRecentCall = (now - timestamp) in 0..44999L
 
                             val isNotMeCalling = cId != currentUserId.lowercase() && 
                                     (cleanEmail.isEmpty() || cId != cleanEmail) && 

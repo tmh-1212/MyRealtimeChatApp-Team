@@ -41,12 +41,6 @@ class UserRepositoryImpl : UserRepository {
         }
     }
 
-    private val knownUsers = listOf(
-        User(id = "xChbvCWM4MhyX2wkMfHAetL8yTv2", email = "solomonmoges212121@gmail.com", phoneNumber = "0911223344", displayName = "solomonmoges212121", username = "@solomon", isOnline = true),
-        User(id = "sJQ7jvUJ6TVhsICQQUwk3unGup03", email = "solomonmoges2121@gmail.com", phoneNumber = "0922334455", displayName = "solomonmoges2121", username = "@solomon21", isOnline = true),
-        User(id = "e6TeGmG2b2Rn5qeq5TI46NsVpUF3", email = "tesfamikealhailu@gmail.com", phoneNumber = "0933445566", displayName = "tesfamikealhailu", username = "@tttmm", isOnline = true)
-    )
-
     private val activeChatsMap = mutableMapOf<String, MutableStateFlow<List<User>>>()
 
     override suspend fun saveUserProfile(user: User) {
@@ -84,13 +78,7 @@ class UserRepositoryImpl : UserRepository {
         val cleanPhone = cleanQuery.replace("\\s+".toRegex(), "")
 
         if (!isFirebaseAvailable) {
-            return knownUsers.find {
-                it.username.equals(cleanUsername, ignoreCase = true) ||
-                        it.username.equals(cleanQuery, ignoreCase = true) ||
-                        it.phoneNumber == cleanPhone ||
-                        it.email.equals(cleanQuery, ignoreCase = true) ||
-                        it.displayName.equals(cleanQuery, ignoreCase = true)
-            }
+            return null
         }
 
         return try {
@@ -266,7 +254,7 @@ class UserRepositoryImpl : UserRepository {
 
     override fun getUsersFlow(currentUserId: String): Flow<List<User>> {
         if (!isFirebaseAvailable) {
-            return MutableStateFlow(knownUsers.filter { it.id != currentUserId }).asStateFlow()
+            return MutableStateFlow(emptyList<User>()).asStateFlow()
         }
 
         return callbackFlow {
@@ -275,8 +263,7 @@ class UserRepositoryImpl : UserRepository {
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) {
                         Log.e("UserRepository", "Firestore snapshot listener error for users: ${error.message}", error)
-                        val filteredKnown = knownUsers.filter { it.id != currentUserId }
-                        trySend(filteredKnown)
+                        trySend(emptyList())
                         return@addSnapshotListener
                     }
                     if (snapshot != null) {
@@ -308,11 +295,7 @@ class UserRepositoryImpl : UserRepository {
                             } else null
                         }
 
-                        val combined = (remoteUsers + knownUsers)
-                            .distinctBy { it.id }
-                            .filter { it.id != currentUserId }
-
-                        trySend(combined)
+                        trySend(remoteUsers)
                     }
                 }
 

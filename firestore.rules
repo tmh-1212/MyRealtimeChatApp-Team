@@ -1,0 +1,493 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function directParticipant(roomId) {
+      let participants = roomId.split('_');
+      return roomId == 'global_public_room'
+        || (
+          participants.size() == 2
+          && participants.hasAny([request.auth.uid])
+          && !exists(/databases/$(database)/documents/blocks/$(participants[0])/users/$(participants[1]))
+          && !exists(/databases/$(database)/documents/blocks/$(participants[1])/users/$(participants[0]))
+        );
+    }
+
+    function groupMember(roomId) {
+      return roomId.matches('group_.*')
+        && exists(/databases/$(database)/documents/groups/$(roomId.split('_')[1]))
+        && request.auth.uid in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.memberIds;
+    }
+
+    function roomParticipant(roomId) {
+      return signedIn() && (directParticipant(roomId) || groupMember(roomId));
+    }
+
+    function groupCanSendMessage(roomId) {
+      return !roomId.matches('group_.*')
+        || get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.adminId == request.auth.uid
+        || (
+          'memberRoles' in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.memberRoles
+          && get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.memberRoles[request.auth.uid] == 'moderator'
+        )
+        || !('permissions' in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data)
+        || !('sendMessages' in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.permissions)
+        || get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.permissions.sendMessages == true;
+    }
+
+    function groupCanSendMedia(roomId) {
+      return !roomId.matches('group_.*')
+        || get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.adminId == request.auth.uid
+        || (
+          'memberRoles' in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.memberRoles
+          && get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.memberRoles[request.auth.uid] == 'moderator'
+        )
+        || !('permissions' in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data)
+        || !('sendMedia' in get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.permissions)
+        || get(/databases/$(database)/documents/groups/$(roomId.split('_')[1])).data.permissions.sendMedia == true;
+    }
+
+    function validGroupPermissions(permissions) {
+      return permissions is map
+        && permissions.keys().hasOnly([
+          'sendMessages', 'sendMedia', 'inviteUsers', 'pinMessages', 'manageMembers'
+        ])
+        && (!('sendMessages' in permissions) || permissions.sendMessages is bool)
+        && (!('sendMedia' in permissions) || permissions.sendMedia is bool)
+        && (!('inviteUsers' in permissions) || permissions.inviteUsers is bool)
+        && (!('pinMessages' in permissions) || permissions.pinMessages is bool)
+        && (!('manageMembers' in permissions) || permissions.manageMembers is bool);
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+                   && request.auth.uid == userId
+                   && request.resource.data.id == userId
+                   && !request.resource.data.keys().hasAny(['role']);
+      allow update: if signedIn()
+                    && request.auth.uid == userId
+                    && !request.resource.data.diff(resource.data).affectedKeys()
+                        .hasAny(['id', 'email', 'phoneNumber', 'role']);
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /user_chats/{userId}/active_chats/{targetId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /user_chats/{userId}/preferences/{conversationId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+                            && request.auth.uid == userId
+                            && request.resource.data.conversationId == conversationId
+                            && request.resource.data.pinned is bool
+                            && request.resource.data.muted is bool
+                            && request.resource.data.archived is bool
+                            && request.resource.data.deleted is bool
+                            && request.resource.data.updatedAt is int
+                            && request.resource.data.keys().hasOnly([
+                              'conversationId', 'pinned', 'muted', 'archived', 'deleted', 'updatedAt'
+                            ]);
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /chat_rooms/{roomId} {
+      allow read: if roomParticipant(roomId);
+      allow write: if roomParticipant(roomId);
+
+      match /messages/{messageId} {
+        allow read: if roomParticipant(roomId);
+        allow create: if roomParticipant(roomId)
+                      && request.resource.data.senderId == request.auth.uid
+                      && request.resource.data.timestamp is int
+                      && request.resource.data.messageType is string
+                      && request.resource.data.text is string
+                      && groupCanSendMessage(roomId)
+                      && (
+                        request.resource.data.messageType in ['TEXT', 'POLL', 'CONTACT']
+                        || groupCanSendMedia(roomId)
+                      );
+
+        allow update: if roomParticipant(roomId)
+          && (
+            (
+              request.resource.data.senderId == resource.data.senderId
+              && request.resource.data.senderId == request.auth.uid
+              && resource.data.isDeleted != true
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['text', 'isEdited', 'isDeleted', 'mediaUrl'])
+            )
+            || (
+              request.resource.data.senderId == resource.data.senderId
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['isRead'])
+              && request.resource.data.isRead == true
+            )
+            || (
+              resource.data.isDeleted != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+              && request.resource.data.reactions is map
+              && (
+                !('reactions' in resource.data)
+                || (
+                  request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([request.auth.uid])
+                  && (
+                    !(request.auth.uid in request.resource.data.reactions)
+                    || request.resource.data.reactions[request.auth.uid] is string
+                  )
+                  && (
+                    !(request.auth.uid in request.resource.data.reactions)
+                    || request.resource.data.reactions[request.auth.uid] in ['❤️', '👍', '👎', '😂', '😮', '😢']
+                  )
+                )
+              )
+            )
+            || (
+              request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['readBy', 'deliveredTo', 'deliveryStatus'])
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['readBy', 'deliveredTo', 'deliveryStatus'])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      match /typing/{userId} {
+        allow read: if roomParticipant(roomId);
+        allow write: if roomParticipant(roomId) && request.auth.uid == userId
+                     && request.resource.data.isTyping is bool;
+      }
+    }
+
+    match /groups/{groupId} {
+      allow create: if signedIn()
+                    && request.resource.data.adminId == request.auth.uid
+                    && request.auth.uid in request.resource.data.memberIds
+                    && request.resource.data.id == groupId
+                    && request.resource.data.name is string
+                    && request.resource.data.name.size() >= 2
+                    && request.resource.data.name.size() <= 80
+                    && request.resource.data.memberIds is list
+                    && request.resource.data.memberRoles is map
+                    && request.resource.data.memberRoles.keys().hasOnly(request.resource.data.memberIds)
+                    && validGroupPermissions(request.resource.data.permissions)
+                    && request.resource.data.createdAt is int;
+      allow read: if signedIn()
+                  && (request.auth.uid in resource.data.memberIds
+                      || resource.data.inviteLinkVisibility == 'public');
+      allow update: if signedIn()
+                    && (
+                      (
+                        request.auth.uid == resource.data.adminId
+                        && request.resource.data.adminId == resource.data.adminId
+                        && request.auth.uid in request.resource.data.memberIds
+                        && request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly([
+                              'name', 'description', 'avatarUrl', 'inviteCode', 'inviteLinkVisibility',
+                              'memberIds', 'memberRoles', 'permissions'
+                            ])
+                        && request.resource.data.memberIds is list
+                            && (
+                              !('memberRoles' in request.resource.data)
+                              || (
+                                request.resource.data.memberRoles is map
+                                && request.resource.data.memberRoles.keys().hasOnly(request.resource.data.memberIds)
+                              )
+                            )
+                            && (
+                              !('permissions' in request.resource.data)
+                              || validGroupPermissions(request.resource.data.permissions)
+                            )
+                      )
+                      || (
+                        request.auth.uid in resource.data.memberIds
+                        && request.auth.uid != resource.data.adminId
+                        && 'memberRoles' in resource.data
+                        && resource.data.memberRoles[request.auth.uid] == 'moderator'
+                        && 'permissions' in resource.data
+                        && resource.data.permissions.inviteUsers == true
+                        && request.resource.data.adminId == resource.data.adminId
+                        && request.auth.uid in request.resource.data.memberIds
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
+                        && request.resource.data.memberIds is list
+                        && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+                        && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+                      )
+                      || (
+                        request.auth.uid in resource.data.memberIds
+                        && request.auth.uid != resource.data.adminId
+                        && 'memberRoles' in resource.data
+                        && resource.data.memberRoles[request.auth.uid] == 'moderator'
+                        && 'permissions' in resource.data
+                        && resource.data.permissions.manageMembers == true
+                        && request.resource.data.adminId == resource.data.adminId
+                        && resource.data.adminId in request.resource.data.memberIds
+                        && request.auth.uid in request.resource.data.memberIds
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
+                        && request.resource.data.memberIds is list
+                        && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+                        && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+                      )
+                      || (
+                        request.auth.uid in request.resource.data.memberIds
+                        && !(request.auth.uid in resource.data.memberIds)
+                        && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+                        && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+                        && resource.data.inviteLinkVisibility == 'public'
+                        && request.resource.data.inviteCode == resource.data.inviteCode
+                        && request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['memberIds', 'memberRoles'])
+                        && request.resource.data.memberRoles is map
+                        && request.resource.data.memberRoles.keys().hasOnly(request.resource.data.memberIds)
+                        && request.resource.data.memberRoles.diff(resource.data.memberRoles)
+                            .affectedKeys().hasOnly([request.auth.uid])
+                        && request.resource.data.memberRoles[request.auth.uid] == 'member'
+                      )
+                    );
+      allow delete: if signedIn() && request.auth.uid == resource.data.adminId;
+
+      match /messages/{messageId} {
+        allow read, create, update, delete: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+      }
+      match /members/{userId} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow write: if signedIn()
+          && request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.adminId;
+      }
+      match /reports/{reportId} {
+        allow create: if signedIn();
+        allow read: if signedIn()
+          && request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.adminId;
+      }
+    }
+
+    match /calls/{callId} {
+      allow create: if signedIn()
+                    && request.resource.data.callerId == request.auth.uid
+                    && request.resource.data.status == 'CALLING';
+      allow read: if signedIn()
+                  && (request.auth.uid == resource.data.callerId
+                      || request.auth.uid == resource.data.receiverId);
+      allow update: if signedIn()
+                    && request.resource.data.callerId == resource.data.callerId
+                    && request.resource.data.receiverId == resource.data.receiverId
+                    && (
+                      (
+                        request.auth.uid == resource.data.receiverId
+                        && resource.data.status == 'CALLING'
+                        && request.resource.data.status in ['ACCEPTED', 'REJECTED']
+                      )
+                      || (
+                        request.auth.uid == resource.data.receiverId
+                        && resource.data.status == 'CALLING'
+                        && request.resource.data.status == 'MISSED'
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                      )
+                      || (
+                        request.auth.uid in [resource.data.callerId, resource.data.receiverId]
+                        && request.resource.data.status == 'ENDED'
+                        && resource.data.status != 'ENDED'
+                        && resource.data.status != 'REJECTED'
+                      )
+                    );
+      allow delete: if false;
+    }
+
+    match /blocks/{blockerId}/users/{blockedId} {
+      allow read, delete: if signedIn() && request.auth.uid == blockerId;
+      allow create, update: if signedIn()
+                            && request.auth.uid == blockerId
+                            && blockerId != blockedId
+                            && request.resource.data.keys().hasOnly(['blockedAt'])
+                            && request.resource.data.blockedAt is int;
+    }
+
+    match /reports/{reportId} {
+      allow create: if signedIn()
+                    && request.resource.data.reporterId == request.auth.uid;
+      allow read: if false;
+    }
+
+    match /scheduled_messages/{messageId} {
+      allow read: if signedIn() && request.auth.uid == resource.data.senderId;
+      allow create: if signedIn() && request.resource.data.senderId == request.auth.uid;
+      allow update: if signedIn() && request.auth.uid == resource.data.senderId;
+      allow delete: if signedIn() && request.auth.uid == resource.data.senderId;
+    }
+
+    match /drafts/{userId}/rooms/{roomId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /channels/{channelId} {
+      allow read: if signedIn()
+                  && (resource.data.public == true
+                      || request.auth.uid == resource.data.ownerId);
+      allow create: if signedIn()
+                    && request.resource.data.ownerId == request.auth.uid
+                    && request.resource.data.public == true
+                    && request.resource.data.name is string
+                    && request.resource.data.name.size() >= 2
+                    && request.resource.data.name.size() <= 80
+                    && request.resource.data.description is string
+                    && request.resource.data.description.size() <= 500
+                    && request.resource.data.createdAt is int
+                    && request.resource.data.keys().hasOnly([
+                      'ownerId', 'name', 'description', 'public', 'createdAt'
+                    ]);
+      allow update: if signedIn()
+                    && request.auth.uid == resource.data.ownerId
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                        .hasOnly(['name', 'description', 'public'])
+                    && request.resource.data.name is string
+                    && request.resource.data.name.size() >= 2
+                    && request.resource.data.name.size() <= 80
+                    && request.resource.data.description is string
+                    && request.resource.data.description.size() <= 500
+                    && request.resource.data.public is bool;
+      allow delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+
+      match /subscribers/{userId} {
+        allow read: if signedIn()
+                    && (request.auth.uid == userId
+                        || request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId);
+        allow create: if signedIn()
+                      && request.auth.uid == userId
+                      && get(/databases/$(database)/documents/channels/$(channelId)).data.public == true
+                      && request.resource.data.keys().hasOnly(['joinedAt'])
+                      && request.resource.data.joinedAt is int;
+        allow update: if false;
+        allow delete: if signedIn()
+                      && (request.auth.uid == userId
+                          || request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId);
+      }
+      match /posts/{postId} {
+        allow read: if signedIn()
+                    && (
+                      get(/databases/$(database)/documents/channels/$(channelId)).data.public == true
+                      || request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId
+                      || exists(/databases/$(database)/documents/channels/$(channelId)/subscribers/$(request.auth.uid))
+                    );
+        allow create: if signedIn()
+                      && request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId
+                      && request.resource.data.authorId == request.auth.uid
+                      && request.resource.data.text is string
+                      && request.resource.data.text.size() > 0
+                      && request.resource.data.text.size() <= 4000
+                      && request.resource.data.createdAt is int
+                      && request.resource.data.keys().hasOnly(['authorId', 'text', 'createdAt']);
+        allow update, delete: if signedIn()
+                              && request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId;
+        match /views/{userId} {
+          allow create: if signedIn()
+                        && request.auth.uid == userId
+                        && exists(/databases/$(database)/documents/channels/$(channelId)/posts/$(postId))
+                        && request.resource.data.keys().hasOnly(['viewedAt'])
+                        && request.resource.data.viewedAt is int;
+          allow read: if signedIn()
+            && request.auth.uid == get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId;
+        }
+      }
+    }
+
+    match /stories/{storyId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+                    && request.resource.data.ownerId == request.auth.uid
+                    && request.resource.data.keys().hasOnly([
+                      'ownerId', 'mediaUrl', 'mediaType', 'caption', 'createdAt', 'expiresAt', 'audience'
+                    ])
+                    && request.resource.data.mediaType == 'IMAGE'
+                    && request.resource.data.mediaUrl is string
+                    && request.resource.data.mediaUrl.matches('https://.*')
+                    && request.resource.data.caption is string
+                    && request.resource.data.caption.size() <= 300
+                    && request.resource.data.createdAt is int
+                    && request.resource.data.expiresAt is int
+                    && request.resource.data.expiresAt > request.resource.data.createdAt
+                    && request.resource.data.expiresAt <= request.resource.data.createdAt + 86400000
+                    && request.resource.data.audience == 'EVERYONE';
+      allow update: if signedIn()
+                    && request.auth.uid == resource.data.ownerId
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption'])
+                    && request.resource.data.caption is string
+                    && request.resource.data.caption.size() <= 300;
+      allow delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+      match /views/{userId} {
+        allow create, update: if signedIn()
+                              && request.auth.uid == userId
+                              && exists(/databases/$(database)/documents/stories/$(storyId))
+                              && request.auth.uid != get(/databases/$(database)/documents/stories/$(storyId)).data.ownerId
+                              && request.resource.data.keys().hasOnly(['viewedAt'])
+                              && request.resource.data.viewedAt is int;
+        allow read: if signedIn() && request.auth.uid == get(/databases/$(database)/documents/stories/$(storyId)).data.ownerId;
+        allow delete: if signedIn() && request.auth.uid == get(/databases/$(database)/documents/stories/$(storyId)).data.ownerId;
+      }
+    }
+
+    match /public_profiles/{userId} {
+      allow read: if true;
+      allow write: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /bots/{botId} {
+      allow read: if signedIn();
+      allow create, update, delete: if signedIn() && request.auth.uid == botId;
+    }
+
+    match /bot_callbacks/{callbackId} {
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+
+    match /privacy/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+                            && request.auth.uid == userId
+                            && request.resource.data.keys().hasOnly([
+                              'showOnlineStatus', 'showLastSeen', 'showNotificationPreview', 'updatedAt'
+                            ])
+                            && (!('showOnlineStatus' in request.resource.data)
+                                || request.resource.data.showOnlineStatus is bool)
+                            && (!('showLastSeen' in request.resource.data)
+                                || request.resource.data.showLastSeen is bool)
+                            && (!('showNotificationPreview' in request.resource.data)
+                                || request.resource.data.showNotificationPreview is bool)
+                            && request.resource.data.updatedAt is int;
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /devices/{userId}/sessions/{sessionId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+                            && request.auth.uid == userId
+                            && request.resource.data.userId == userId
+                            && request.resource.data.deviceName is string
+                            && request.resource.data.platform == 'ANDROID'
+                            && request.resource.data.lastActiveAt is int
+                            && request.resource.data.keys().hasOnly([
+                              'userId', 'deviceName', 'platform', 'lastActiveAt'
+                            ]);
+    }
+
+    match /notification_tokens/{userId}/tokens/{tokenId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+                            && request.auth.uid == userId
+                            && request.resource.data.token == tokenId
+                            && request.resource.data.platform == 'ANDROID'
+                            && request.resource.data.updatedAt is int
+                            && request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt']);
+    }
+  }
+}
