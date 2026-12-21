@@ -29,6 +29,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.myrealtimechatapp.data.CallRepositoryImpl
+import com.example.myrealtimechatapp.data.DeviceSession
+import com.example.myrealtimechatapp.data.SessionRepositoryImpl
 import com.example.myrealtimechatapp.model.CallSession
 import com.example.myrealtimechatapp.model.CallStatus
 import com.example.myrealtimechatapp.model.CallType
@@ -39,6 +41,7 @@ import com.example.myrealtimechatapp.ui.auth.AuthViewModel
 import com.example.myrealtimechatapp.ui.call.CallActivity
 import com.example.myrealtimechatapp.ui.chat.ChatScreen
 import com.example.myrealtimechatapp.ui.group.CreateGroupScreen
+import com.example.myrealtimechatapp.ui.group.GroupManagementScreen
 import com.example.myrealtimechatapp.ui.profile.ProfileScreen
 import com.example.myrealtimechatapp.ui.settings.SettingsScreen
 import com.example.myrealtimechatapp.ui.settings.SettingsViewModel
@@ -48,6 +51,7 @@ import com.example.myrealtimechatapp.ui.discovery.DiscoveryScreen
 import com.example.myrealtimechatapp.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 import java.util.UUID
@@ -99,6 +103,31 @@ fun MainContent(
     val context = LocalContext.current
     val currentUser by authViewModel.currentUser.collectAsState()
     val isUserLoggedIn by authViewModel.isUserLoggedIn.collectAsState()
+    val sessionRepository = remember { SessionRepositoryImpl() }
+
+    LaunchedEffect(currentUser?.uid) {
+        val userId = currentUser?.uid ?: return@LaunchedEffect
+        val sessionId = SessionRepositoryImpl.currentSessionId(context)
+        try {
+            sessionRepository.registerSession(
+                DeviceSession(
+                    sessionId = sessionId,
+                    userId = userId,
+                    deviceName = SessionRepositoryImpl.currentDeviceName()
+                )
+            )
+            sessionRepository.getSessions(userId).collect { sessions ->
+                if (sessions.none { it.sessionId == sessionId }) {
+                    Toast.makeText(context, "This device session was revoked.", Toast.LENGTH_LONG).show()
+                    authViewModel.signOut()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Could not verify this device session.", e)
+        }
+    }
 
     LaunchedEffect(Unit) {
         val activity = context as? ComponentActivity
@@ -113,6 +142,7 @@ fun MainContent(
     var selectedGroup by remember { mutableStateOf<ChatGroup?>(null) }
     var isEditingProfile by remember { mutableStateOf(false) }
     var isCreatingGroup by remember { mutableStateOf(false) }
+    var isManagingGroup by remember { mutableStateOf(false) }
     var isViewingSettings by remember { mutableStateOf(false) }
     var isDiscovering by remember { mutableStateOf(false) }
 
@@ -375,11 +405,18 @@ fun MainContent(
                     isCreatingGroup = false
                 }
             )
+        } else if (selectedGroup != null && isManagingGroup) {
+            GroupManagementScreen(
+                group = selectedGroup!!,
+                onBackClick = { isManagingGroup = false },
+                onGroupChanged = { selectedGroup = it }
+            )
         } else if (selectedGroup != null) {
             val group = selectedGroup!!
             ChatScreen(
                 recipientId = "group_${group.id}",
                 recipientName = "ðŸ‘¥ ${group.name}",
+                onManageGroupClick = { isManagingGroup = true },
                 onBackClick = { selectedGroup = null },
                 onSignOut = {
                     selectedGroup = null

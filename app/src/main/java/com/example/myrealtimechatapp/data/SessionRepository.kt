@@ -1,10 +1,14 @@
 package com.example.myrealtimechatapp.data
 
+import android.content.Context
+import android.os.Build
+import android.util.Log
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 data class DeviceSession(
     val sessionId: String = "",
@@ -26,7 +30,8 @@ class SessionRepositoryImpl : SessionRepository {
             .collection("devices").document(userId).collection("sessions")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(emptyList())
+                    Log.e("SessionRepository", "Could not load device sessions.", error)
+                    close(error)
                     return@addSnapshotListener
                 }
                 val sessions = snapshot?.documents?.map {
@@ -44,6 +49,9 @@ class SessionRepositoryImpl : SessionRepository {
     }
 
     override suspend fun registerSession(session: DeviceSession) {
+        require(session.userId.isNotBlank() && session.sessionId.isNotBlank()) {
+            "A signed-in user and session ID are required."
+        }
         FirebaseFirestore.getInstance()
             .collection("devices").document(session.userId)
             .collection("sessions").document(session.sessionId)
@@ -57,10 +65,32 @@ class SessionRepositoryImpl : SessionRepository {
     }
 
     override suspend fun revokeSession(userId: String, sessionId: String) {
+        require(userId.isNotBlank() && sessionId.isNotBlank()) {
+            "A user and session ID are required."
+        }
         FirebaseFirestore.getInstance()
             .collection("devices").document(userId)
             .collection("sessions").document(sessionId)
             .delete()
             .await()
+    }
+
+    companion object {
+        fun currentSessionId(context: Context): String {
+            val preferences = context.getSharedPreferences("device_session", Context.MODE_PRIVATE)
+            preferences.getString("session_id", null)?.let { return it }
+            val id = UUID.randomUUID().toString()
+            check(preferences.edit().putString("session_id", id).commit()) {
+                "Could not persist this device session ID."
+            }
+            return id
+        }
+
+        fun currentDeviceName(): String =
+            listOf(Build.MANUFACTURER, Build.MODEL)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(" ")
+                .ifBlank { "Android device" }
     }
 }

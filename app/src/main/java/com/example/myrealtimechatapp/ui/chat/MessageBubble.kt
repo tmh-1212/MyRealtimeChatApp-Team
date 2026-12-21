@@ -1,9 +1,13 @@
 package com.example.myrealtimechatapp.ui.chat
 
+import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
 import android.util.Base64
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -88,6 +92,28 @@ val TelegramLightText = Color(0xFF000000)
 
 val TelegramAccentBlue = Color(0xFF168ACD)
 val TelegramCheckGreen = Color(0xFF35C759)
+
+private fun downloadAttachment(context: Context, url: String?, name: String) {
+    if (url.isNullOrBlank() || !url.startsWith("https://")) {
+        Toast.makeText(context, "This attachment cannot be downloaded.", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    try {
+        val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100).ifBlank { "attachment" }
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(safeName)
+            .setDescription("Downloading attachment")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        manager.enqueue(request)
+        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
+    } catch (failure: Exception) {
+        Log.e("MessageBubble", "Could not start attachment download.", failure)
+        Toast.makeText(context, "Download could not be started.", Toast.LENGTH_SHORT).show()
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -373,6 +399,9 @@ fun MessageBubble(
                                 MessageType.DOCUMENT -> {
                                     Row(
                                         modifier = Modifier
+                                            .clickable {
+                                                downloadAttachment(context, message.mediaUrl, message.text)
+                                            }
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (isDark) Color(0xFF101B26) else Color(0xFFE3F2FD))
                                             .padding(8.dp),
@@ -391,6 +420,11 @@ fun MessageBubble(
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = contentColor
                                             )
+                                            Text(
+                                                text = "Tap to download",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
                                         }
                                     }
                                 }
@@ -402,6 +436,9 @@ fun MessageBubble(
                                             contentDescription = "Shared Image",
                                             modifier = Modifier
                                                 .size(220.dp)
+                                                .clickable {
+                                                    downloadAttachment(context, message.mediaUrl, "shared_image")
+                                                }
                                                 .clip(RoundedCornerShape(8.dp)),
                                             contentScale = ContentScale.Crop
                                         )
@@ -424,9 +461,12 @@ fun MessageBubble(
 
                                 MessageType.VIDEO -> {
                                     Text(
-                                        text = message.text.ifEmpty { "🎬 Video" },
+                                        text = "🎬 ${message.text.ifEmpty { "Video" }} • Tap to download",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = contentColor
+                                        color = contentColor,
+                                        modifier = Modifier.clickable {
+                                            downloadAttachment(context, message.mediaUrl, message.text.ifEmpty { "video.mp4" })
+                                        }
                                     )
                                 }
 

@@ -1,7 +1,6 @@
 package com.example.myrealtimechatapp.data
 
 import android.net.Uri
-import android.util.Base64
 import com.example.myrealtimechatapp.MyApplication
 import com.google.firebase.FirebaseApp
 import com.google.firebase.storage.FirebaseStorage
@@ -10,10 +9,12 @@ import kotlinx.coroutines.tasks.await
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStream
 import java.util.UUID
 
 interface MediaRepository {
     suspend fun uploadImage(imageUri: Uri): String
+    suspend fun uploadStoryImage(imageUri: Uri, ownerId: String): String
     suspend fun uploadAudio(audioFile: File): String
     suspend fun uploadVideo(videoUri: Uri, displayName: String = "video.mp4"): String
     suspend fun uploadDocument(documentUri: Uri, displayName: String = "document"): String
@@ -44,125 +45,134 @@ class MediaRepositoryImpl : MediaRepository {
         return false
     }
 
+    private fun readBounded(input: InputStream, maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(total + count <= maxBytes) { "Attachment exceeds the allowed size." }
+            total += count
+            output.write(buffer, 0, count)
+        }
+        require(total > 0) { "The selected file is empty." }
+        return output.toByteArray()
+    }
+
+    private fun safeFileName(name: String): String =
+        name.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(100)
+            .ifBlank { "attachment" }
+
     override suspend fun uploadImage(imageUri: Uri): String {
         val context = MyApplication.appContext
-
-        val imageBytes = try {
-            context.contentResolver.openInputStream(imageUri)?.use { inputStream ->
-                val byteBuffer = ByteArrayOutputStream()
-                val buffer = ByteArray(1024)
-                var len: Int
-                while (inputStream.read(buffer).also { len = it } != -1) {
-                    byteBuffer.write(buffer, 0, len)
-                }
-                byteBuffer.toByteArray()
-            } ?: return ""
-        } catch (e: Exception) {
-            e.printStackTrace()
-            ByteArray(0)
-        }
-
-        if (imageBytes.isEmpty() || !isSupportedImage(imageBytes)) return ""
+        check(isFirebaseAvailable) { "Image uploads require a Firebase connection." }
+        val imageBytes = context.contentResolver.openInputStream(imageUri)?.use {
+            readBounded(it, MAX_CHAT_IMAGE_BYTES)
+        } ?: throw IllegalArgumentException("The selected image could not be opened.")
+        require(isSupportedImage(imageBytes)) { "Choose a JPEG, PNG, or GIF image." }
 
         val isGif = isGif(imageBytes)
         val extension = if (isGif) "gif" else "jpg"
         val contentType = if (isGif) "image/gif" else "image/jpeg"
-        val fallbackPrefix = if (isGif) "data:image/gif;base64" else "data:image/jpeg;base64"
-
-        if (isFirebaseAvailable) {
-            try {
-                val storageRef = FirebaseStorage.getInstance().reference
-                val imageRef = storageRef.child("images/${UUID.randomUUID()}.$extension")
-                val metadata = StorageMetadata.Builder()
-                    .setContentType(contentType)
-                    .build()
-                imageRef.putBytes(imageBytes, metadata).await()
-                val downloadUrl = imageRef.downloadUrl.await().toString()
-                if (downloadUrl.startsWith("http")) {
-                    return downloadUrl
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        val imageRef = FirebaseStorage.getInstance().reference
+            .child("images/${UUID.randomUUID()}.$extension")
+        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+        imageRef.putBytes(imageBytes, metadata).await()
+        return imageRef.downloadUrl.await().toString().also {
+            check(it.startsWith("https://")) { "Image upload did not return a valid URL." }
         }
+    }
 
-        // Guaranteed Cross-Device Fallback: Base64 Data String
-        val base64String = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
-        return "$fallbackPrefix,$base64String"
+    override suspend fun uploadStoryImage(imageUri: Uri, ownerId: String): String {
+        require(ownerId.matches(Regex("[A-Za-z0-9_-]+"))) { "A valid story owner is required." }
+
+        val context = MyApplication.appContext
+        val imageBytes = context.contentResolver.openInputStream(imageUri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var totalBytes = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(count < MAX_STORY_IMAGE_BYTES - totalBytes) {
+                    "Story images must be smaller than 15 MB."
+                }
+                totalBytes += count
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        } ?: throw IllegalArgumentException("The selected image could not be opened.")
+
+        require(imageBytes.isNotEmpty()) { "The selected image is empty." }
+        require(isSupportedImage(imageBytes)) { "Choose a JPEG, PNG, or GIF image." }
+
+        val (extension, contentType) = when {
+            isGif(imageBytes) -> "gif" to "image/gif"
+            imageBytes[0] == 0x89.toByte() -> "png" to "image/png"
+            else -> "jpg" to "image/jpeg"
+        }
+        val storageRef = FirebaseStorage.getInstance().reference
+            .child("stories/$ownerId/${UUID.randomUUID()}.$extension")
+        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+        storageRef.putBytes(imageBytes, metadata).await()
+        val downloadUrl = storageRef.downloadUrl.await().toString()
+        check(downloadUrl.startsWith("https://")) { "Story image upload did not return a valid URL." }
+        return downloadUrl
     }
 
     override suspend fun uploadAudio(audioFile: File): String {
-        if (!audioFile.exists() || audioFile.length() == 0L) return ""
-
-        val audioBytes = try {
-            FileInputStream(audioFile).use { inputStream ->
-                val byteBuffer = ByteArrayOutputStream()
-                val buffer = ByteArray(1024)
-                var len: Int
-                while (inputStream.read(buffer).also { len = it } != -1) {
-                    byteBuffer.write(buffer, 0, len)
-                }
-                byteBuffer.toByteArray()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            ByteArray(0)
+        check(isFirebaseAvailable) { "Audio uploads require a Firebase connection." }
+        require(audioFile.exists()) { "The recorded audio file is missing." }
+        val audioBytes = FileInputStream(audioFile).use { readBounded(it, MAX_AUDIO_BYTES) }
+        val audioRef = FirebaseStorage.getInstance().reference.child("audio/${UUID.randomUUID()}.m4a")
+        val metadata = StorageMetadata.Builder().setContentType("audio/mp4").build()
+        audioRef.putBytes(audioBytes, metadata).await()
+        return audioRef.downloadUrl.await().toString().also {
+            check(it.startsWith("https://")) { "Audio upload did not return a valid URL." }
         }
-
-        if (audioBytes.isEmpty()) return ""
-
-        if (isFirebaseAvailable) {
-            try {
-                val storageRef = FirebaseStorage.getInstance().reference
-                val audioRef = storageRef.child("audio/${UUID.randomUUID()}.m4a")
-                audioRef.putBytes(audioBytes).await()
-                val downloadUrl = audioRef.downloadUrl.await().toString()
-                if (downloadUrl.startsWith("http")) {
-                    return downloadUrl
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-
-        val base64String = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
-        return "data:audio/m4a;base64,$base64String"
     }
 
     override suspend fun uploadVideo(videoUri: Uri, displayName: String): String {
         val context = MyApplication.appContext
-        val bytes = context.contentResolver.openInputStream(videoUri)?.use { it.readBytes() } ?: return ""
-        if (bytes.isEmpty() || bytes.size > 100 * 1024 * 1024) return ""
-
-        if (isFirebaseAvailable) {
-            try {
-                val ref = FirebaseStorage.getInstance().reference.child("videos/${UUID.randomUUID()}-$displayName")
-                val metadata = StorageMetadata.Builder().setContentType("video/mp4").build()
-                ref.putBytes(bytes, metadata).await()
-                val url = ref.downloadUrl.await().toString()
-                if (url.startsWith("http")) return url
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        check(isFirebaseAvailable) { "Video uploads require a Firebase connection." }
+        val contentType = context.contentResolver.getType(videoUri) ?: "video/mp4"
+        require(contentType.startsWith("video/")) { "Choose a video file." }
+        val bytes = context.contentResolver.openInputStream(videoUri)?.use {
+            readBounded(it, MAX_VIDEO_BYTES)
+        } ?: throw IllegalArgumentException("The selected video could not be opened.")
+        val ref = FirebaseStorage.getInstance().reference
+            .child("videos/${UUID.randomUUID()}-${safeFileName(displayName)}")
+        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+        ref.putBytes(bytes, metadata).await()
+        return ref.downloadUrl.await().toString().also {
+            check(it.startsWith("https://")) { "Video upload did not return a valid URL." }
         }
-        return ""
     }
 
     override suspend fun uploadDocument(documentUri: Uri, displayName: String): String {
         val context = MyApplication.appContext
-        val bytes = context.contentResolver.openInputStream(documentUri)?.use { it.readBytes() } ?: return ""
-        if (bytes.isEmpty() || bytes.size > 50 * 1024 * 1024) return ""
-
-        if (isFirebaseAvailable) {
-            try {
-                val ref = FirebaseStorage.getInstance().reference.child("documents/${UUID.randomUUID()}-$displayName")
-                ref.putBytes(bytes).await()
-                val url = ref.downloadUrl.await().toString()
-                if (url.startsWith("http")) return url
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        check(isFirebaseAvailable) { "Document uploads require a Firebase connection." }
+        val bytes = context.contentResolver.openInputStream(documentUri)?.use {
+            readBounded(it, MAX_DOCUMENT_BYTES)
+        } ?: throw IllegalArgumentException("The selected document could not be opened.")
+        val contentType = context.contentResolver.getType(documentUri) ?: "application/octet-stream"
+        val ref = FirebaseStorage.getInstance().reference
+            .child("documents/${UUID.randomUUID()}-${safeFileName(displayName)}")
+        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+        ref.putBytes(bytes, metadata).await()
+        return ref.downloadUrl.await().toString().also {
+            check(it.startsWith("https://")) { "Document upload did not return a valid URL." }
         }
-        return ""
+    }
+
+    private companion object {
+        const val MAX_STORY_IMAGE_BYTES = 15 * 1024 * 1024
+        const val MAX_CHAT_IMAGE_BYTES = 15 * 1024 * 1024
+        const val MAX_AUDIO_BYTES = 25 * 1024 * 1024
+        const val MAX_VIDEO_BYTES = 100 * 1024 * 1024
+        const val MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
     }
 }

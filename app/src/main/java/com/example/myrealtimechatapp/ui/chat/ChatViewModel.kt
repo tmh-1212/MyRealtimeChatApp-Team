@@ -1,6 +1,7 @@
 package com.example.myrealtimechatapp.ui.chat
 
 import android.content.Context
+import android.provider.OpenableColumns
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -23,6 +24,7 @@ import com.example.myrealtimechatapp.util.LocalStorageHelper
 import com.example.myrealtimechatapp.util.SoundFXHelper
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +76,13 @@ class ChatViewModel(
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 
+    private val _sendError = MutableStateFlow<String?>(null)
+    val sendError: StateFlow<String?> = _sendError.asStateFlow()
+
+    private val _isLoadingOlder = MutableStateFlow(false)
+    val isLoadingOlder: StateFlow<Boolean> = _isLoadingOlder.asStateFlow()
+    private var hasMoreOlderMessages = true
+
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
@@ -98,6 +107,10 @@ class ChatViewModel(
     private var previousMessageCount = 0
 
     fun setRecipient(targetUserId: String) {
+        if (otherUserId != targetUserId) {
+            hasMoreOlderMessages = true
+            previousMessageCount = 0
+        }
         otherUserId = targetUserId
         val myId = currentUserId
         currentChatRoomId = if (targetUserId == "public_global_room") {
@@ -260,7 +273,7 @@ class ChatViewModel(
 
         viewModelScope.launch {
             _isSending.value = true
-            SoundFXHelper.playSentSound()
+            _sendError.value = null
             val message = ChatMessage(
                 senderId = currentUserId,
                 senderName = currentUserName,
@@ -272,12 +285,25 @@ class ChatViewModel(
                 replyToSenderName = currentReply?.senderName,
                 replyToText = currentReply?.text
             )
-            repository.sendMessage(currentChatRoomId, message)
-            _inputText.value = ""
-            _replyingMessage.value = null
-            _isSending.value = false
-            isCurrentlyTypingInFirestore = false
-            repository.setTypingStatus(currentChatRoomId, currentUserId, false)
+            try {
+                repository.sendMessage(currentChatRoomId, message)
+                SoundFXHelper.playSentSound()
+                _inputText.value = ""
+                _replyingMessage.value = null
+                isCurrentlyTypingInFirestore = false
+                try {
+                    repository.setTypingStatus(currentChatRoomId, currentUserId, false)
+                } catch (failure: Exception) {
+                    Log.w("ChatViewModel", "Message sent, but typing status did not sync.", failure)
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                _sendError.value = failure.message ?: "Message could not be sent. Tap retry on it."
+                Log.e("ChatViewModel", "Failed to send message.", failure)
+            } finally {
+                _isSending.value = false
+            }
         }
     }
 
@@ -386,9 +412,13 @@ class ChatViewModel(
 
     fun retryMessage(message: ChatMessage) {
         viewModelScope.launch {
+            _sendError.value = null
             try {
                 repository.retryMessage(currentChatRoomId, message)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                _sendError.value = e.message ?: "Message retry failed."
                 Log.e("ChatViewModel", "Failed to retry message ${message.id}", e)
             }
         }
@@ -465,30 +495,37 @@ class ChatViewModel(
     }
 
     suspend fun loadOlderMessages(limit: Int = 50) {
+        if (_isLoadingOlder.value || !hasMoreOlderMessages) return
         val oldestTimestamp = _messages.value.minOfOrNull { it.timestamp } ?: return
-        val older = repository.loadOlderMessages(currentChatRoomId, oldestTimestamp, limit)
-        if (older.isNotEmpty()) {
-            _messages.value = (older + _messages.value).distinctBy { it.id }.sortedBy { it.timestamp }
-            localStorageHelper.saveMessages(currentChatRoomId, _messages.value)
+        _isLoadingOlder.value = true
+        try {
+            val older = repository.loadOlderMessages(currentChatRoomId, oldestTimestamp, limit)
+            hasMoreOlderMessages = older.size >= limit
+            if (older.isNotEmpty()) {
+                _messages.value = (older + _messages.value).distinctBy { it.id }.sortedBy { it.timestamp }
+                localStorageHelper.saveMessages(currentChatRoomId, _messages.value)
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            _sendError.value = failure.message ?: "Older messages could not be loaded."
+            Log.e("ChatViewModel", "Failed to load older messages.", failure)
+        } finally {
+            _isLoadingOlder.value = false
         }
+    }
+
+    fun clearSendError() {
+        _sendError.value = null
     }
 
     fun sendImageUri(context: Context, rawUri: Uri) {
         viewModelScope.launch {
             try {
                 _isUploading.value = true
-                SoundFXHelper.playSentSound()
+                _sendError.value = null
                 val compressedUri = ImageCompressor.compressImage(context, rawUri)
-                val mediaUrl = try {
-                    mediaRepository.uploadImage(compressedUri)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    ""
-                }
-
-                if (mediaUrl.isEmpty() || mediaUrl.startsWith("file://")) {
-                    return@launch
-                }
+                val mediaUrl = mediaRepository.uploadImage(compressedUri)
 
                 val currentReply = _replyingMessage.value
 
@@ -505,7 +542,69 @@ class ChatViewModel(
                     replyToText = currentReply?.text
                 )
                 repository.sendMessage(currentChatRoomId, message)
+                SoundFXHelper.playSentSound()
                 _replyingMessage.value = null
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                _sendError.value = failure.message ?: "Image could not be uploaded."
+                Log.e("ChatViewModel", "Failed to send image.", failure)
+            } finally {
+                _isUploading.value = false
+            }
+        }
+    }
+
+    fun sendVideoUri(context: Context, uri: Uri) {
+        sendAttachment(context, uri, MessageType.VIDEO, "Video")
+    }
+
+    fun sendDocumentUri(context: Context, uri: Uri) {
+        sendAttachment(context, uri, MessageType.DOCUMENT, "Document")
+    }
+
+    private fun sendAttachment(context: Context, uri: Uri, type: MessageType, label: String) {
+        viewModelScope.launch {
+            _isUploading.value = true
+            _sendError.value = null
+            try {
+                val displayName = context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }?.takeIf { it.isNotBlank() } ?: "$label attachment"
+                val mediaUrl = when (type) {
+                    MessageType.VIDEO -> mediaRepository.uploadVideo(uri, displayName)
+                    MessageType.DOCUMENT -> mediaRepository.uploadDocument(uri, displayName)
+                    else -> error("Unsupported attachment type.")
+                }
+                val currentReply = _replyingMessage.value
+                repository.sendMessage(
+                    currentChatRoomId,
+                    ChatMessage(
+                        senderId = currentUserId,
+                        senderName = currentUserName,
+                        senderAvatarUrl = currentUserAvatarUrl,
+                        text = displayName,
+                        mediaUrl = mediaUrl,
+                        messageType = type,
+                        timestamp = System.currentTimeMillis(),
+                        replyToMessageId = currentReply?.id,
+                        replyToSenderName = currentReply?.senderName,
+                        replyToText = currentReply?.text
+                    )
+                )
+                SoundFXHelper.playSentSound()
+                _replyingMessage.value = null
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                _sendError.value = failure.message ?: "$label could not be uploaded."
+                Log.e("ChatViewModel", "Failed to send $label attachment.", failure)
             } finally {
                 _isUploading.value = false
             }
@@ -515,31 +614,34 @@ class ChatViewModel(
     fun sendAudioFile(audioFile: File) {
         viewModelScope.launch {
             _isUploading.value = true
-            SoundFXHelper.playSentSound()
-            val mediaUrl = try {
+            _sendError.value = null
+            try {
+                val mediaUrl =
                 mediaRepository.uploadAudio(audioFile)
-            } catch (e: Exception) {
-                e.printStackTrace()
-                audioFile.absolutePath
+                val currentReply = _replyingMessage.value
+                val message = ChatMessage(
+                    senderId = currentUserId,
+                    senderName = currentUserName,
+                    senderAvatarUrl = currentUserAvatarUrl,
+                    text = "🎙 Voice message",
+                    mediaUrl = mediaUrl,
+                    messageType = MessageType.AUDIO,
+                    timestamp = System.currentTimeMillis(),
+                    replyToMessageId = currentReply?.id,
+                    replyToSenderName = currentReply?.senderName,
+                    replyToText = currentReply?.text
+                )
+                repository.sendMessage(currentChatRoomId, message)
+                SoundFXHelper.playSentSound()
+                _replyingMessage.value = null
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                _sendError.value = failure.message ?: "Voice message could not be uploaded."
+                Log.e("ChatViewModel", "Failed to send voice message.", failure)
+            } finally {
+                _isUploading.value = false
             }
-
-            val currentReply = _replyingMessage.value
-
-            val message = ChatMessage(
-                senderId = currentUserId,
-                senderName = currentUserName,
-                senderAvatarUrl = currentUserAvatarUrl,
-                text = "🎙 የድምጽ መልእክት",
-                mediaUrl = mediaUrl,
-                messageType = MessageType.AUDIO,
-                timestamp = System.currentTimeMillis(),
-                replyToMessageId = currentReply?.id,
-                replyToSenderName = currentReply?.senderName,
-                replyToText = currentReply?.text
-            )
-            repository.sendMessage(currentChatRoomId, message)
-            _replyingMessage.value = null
-            _isUploading.value = false
         }
     }
 }

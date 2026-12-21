@@ -8,11 +8,25 @@ service firebase.storage {
                    && request.resource.size < 15 * 1024 * 1024
                    && request.resource.contentType.matches('image/(jpeg|png|gif|webp)');
     }
+    match /stories/{ownerId}/{storyImage} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.auth.uid == ownerId
+                    && request.resource.size < 15 * 1024 * 1024
+                    && request.resource.contentType.matches('image/(jpeg|png|gif)');
+      allow delete: if request.auth != null && request.auth.uid == ownerId;
+    }
     match /audio/{allPaths=**} {
       allow read: if request.auth != null;
       allow write: if request.auth != null
                    && request.resource.size < 25 * 1024 * 1024
                    && request.resource.contentType.matches('audio/.*');
+    }
+    match /videos/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+                   && request.resource.size < 100 * 1024 * 1024
+                   && request.resource.contentType.matches('video/.*');
     }
     match /documents/{allPaths=**} {
       allow read: if request.auth != null;

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +65,61 @@ fun SettingsScreen(
     val restoreMessage by viewModel.restoreMessage.collectAsState()
     val showOnlineStatus by viewModel.showOnlineStatus.collectAsState()
     val showNotificationPreview by viewModel.showNotificationPreview.collectAsState()
+    val sessions by viewModel.sessions.collectAsState()
+    val sessionError by viewModel.sessionError.collectAsState()
+    val settingsError by viewModel.settingsError.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showSessionsDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshPrivacySettings()
+        viewModel.loadSessions()
+    }
+
+    if (showSessionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSessionsDialog = false },
+            title = { Text("Devices") },
+            text = {
+                Column {
+                    Text(
+                        "Revoking a device signs it out when its app reconnects.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    sessionError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        items(sessions, key = { it.sessionId }) { session ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        session.deviceName.ifBlank { "Android device" } +
+                                            if (session.sessionId == viewModel.currentSessionId) " (this device)" else ""
+                                    )
+                                    Text(
+                                        "Last active ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(session.lastActiveAt))}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                if (session.sessionId != viewModel.currentSessionId) {
+                                    TextButton(onClick = { viewModel.revokeSession(session.sessionId) }) {
+                                        Text("Revoke")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSessionsDialog = false }) { Text("Done") }
+            }
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -206,6 +262,20 @@ fun SettingsScreen(
             ) {
                 Text("Show message previews in notifications", modifier = Modifier.weight(1f))
                 Switch(checked = showNotificationPreview, onCheckedChange = viewModel::setShowNotificationPreview)
+            }
+
+            settingsError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    viewModel.loadSessions()
+                    showSessionsDialog = true
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) {
+                Text("Manage devices")
             }
 
             OutlinedButton(
