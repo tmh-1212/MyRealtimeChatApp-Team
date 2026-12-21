@@ -77,6 +77,7 @@ import com.example.myrealtimechatapp.model.CallType
 import com.example.myrealtimechatapp.util.AudioPlayer
 import com.example.myrealtimechatapp.util.AudioRecorder
 import com.example.myrealtimechatapp.util.NetworkMonitor
+import com.example.myrealtimechatapp.data.ConversationRepository
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,6 +110,10 @@ fun ChatScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInChatSearch by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+    val conversationRepository = remember(context) { ConversationRepository(context) }
+    var conversationPreference by remember(recipientId) {
+        mutableStateOf(conversationRepository.getPreference(recipientId))
+    }
 
     val isNetworkConnected by remember { NetworkMonitor.observeNetwork(context) }.collectAsState(initial = true)
 
@@ -165,6 +170,12 @@ fun ChatScreen(
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.scrollToItem(messages.size - 1)
+        }
+    }
+
+    LaunchedEffect(listState.firstVisibleItemIndex) {
+        if (listState.firstVisibleItemIndex == 0 && messages.isNotEmpty()) {
+            viewModel.loadOlderMessages()
         }
     }
 
@@ -307,7 +318,25 @@ fun ChatScreen(
                                 leadingIcon = { Icon(Icons.Default.NotificationsOff, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
+                                    conversationPreference = conversationPreference.copy(muted = !conversationPreference.muted)
+                                    conversationRepository.updatePreference(conversationPreference)
                                     Toast.makeText(context, "Muted notifications", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (conversationPreference.pinned) "📌 Unpin" else "📌 Pin") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    conversationPreference = conversationPreference.copy(pinned = !conversationPreference.pinned)
+                                    conversationRepository.updatePreference(conversationPreference)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (conversationPreference.archived) "Unarchive" else "Archive") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    conversationPreference = conversationPreference.copy(archived = !conversationPreference.archived)
+                                    conversationRepository.updatePreference(conversationPreference)
                                 }
                             )
                             DropdownMenuItem(
@@ -331,9 +360,41 @@ fun ChatScreen(
                                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color.Red) },
                                 onClick = {
                                     showMoreMenu = false
+                                    conversationPreference = conversationPreference.copy(deleted = true)
+                                    conversationRepository.updatePreference(conversationPreference)
                                     onBackClick()
                                 }
                             )
+                            if (!recipientId.startsWith("group_") && recipientId != "public_global_room") {
+                                DropdownMenuItem(
+                                    text = { Text("🚫 Block user") },
+                                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = Color.Red) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.blockRecipient { success ->
+                                            Toast.makeText(
+                                                context,
+                                                if (success) "User blocked" else "Could not block user",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("⚠ Report user") },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.reportRecipient("User reported from chat") { success ->
+                                            Toast.makeText(
+                                                context,
+                                                if (success) "Report submitted" else "Could not submit report",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 },
@@ -516,6 +577,7 @@ fun ChatScreen(
                                 onReplyClick = { viewModel.startReply(it) },
                                 onEditClick = { viewModel.startEditing(it) },
                                 onDeleteClick = { viewModel.deleteMessage(it.id) },
+                                onRetryClick = { viewModel.retryMessage(it) },
                                 onReactionSelected = { emoji -> viewModel.toggleReaction(message.id, emoji) }
                             )
                         }

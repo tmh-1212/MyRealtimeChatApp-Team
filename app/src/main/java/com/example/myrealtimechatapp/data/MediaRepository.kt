@@ -15,6 +15,8 @@ import java.util.UUID
 interface MediaRepository {
     suspend fun uploadImage(imageUri: Uri): String
     suspend fun uploadAudio(audioFile: File): String
+    suspend fun uploadVideo(videoUri: Uri, displayName: String = "video.mp4"): String
+    suspend fun uploadDocument(documentUri: Uri, displayName: String = "document"): String
 }
 
 class MediaRepositoryImpl : MediaRepository {
@@ -125,5 +127,42 @@ class MediaRepositoryImpl : MediaRepository {
 
         val base64String = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
         return "data:audio/m4a;base64,$base64String"
+    }
+
+    override suspend fun uploadVideo(videoUri: Uri, displayName: String): String {
+        val context = MyApplication.appContext
+        val bytes = context.contentResolver.openInputStream(videoUri)?.use { it.readBytes() } ?: return ""
+        if (bytes.isEmpty() || bytes.size > 100 * 1024 * 1024) return ""
+
+        if (isFirebaseAvailable) {
+            try {
+                val ref = FirebaseStorage.getInstance().reference.child("videos/${UUID.randomUUID()}-$displayName")
+                val metadata = StorageMetadata.Builder().setContentType("video/mp4").build()
+                ref.putBytes(bytes, metadata).await()
+                val url = ref.downloadUrl.await().toString()
+                if (url.startsWith("http")) return url
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return ""
+    }
+
+    override suspend fun uploadDocument(documentUri: Uri, displayName: String): String {
+        val context = MyApplication.appContext
+        val bytes = context.contentResolver.openInputStream(documentUri)?.use { it.readBytes() } ?: return ""
+        if (bytes.isEmpty() || bytes.size > 50 * 1024 * 1024) return ""
+
+        if (isFirebaseAvailable) {
+            try {
+                val ref = FirebaseStorage.getInstance().reference.child("documents/${UUID.randomUUID()}-$displayName")
+                ref.putBytes(bytes).await()
+                val url = ref.downloadUrl.await().toString()
+                if (url.startsWith("http")) return url
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return ""
     }
 }

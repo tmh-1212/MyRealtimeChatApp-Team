@@ -274,14 +274,7 @@ fun EmojiPickerGrid(onEmojiSelected: (String) -> Unit) {
 @Composable
 fun GifPickerGrid(onGifSelected: (String) -> Unit) {
     var searchQuery by remember { mutableStateOf("") }
-    val sampleGifs = listOf(
-        "https://media.giphy.com/media/3o7TKSjRrfIPjeiOkM/giphy.gif",
-        "https://media.giphy.com/media/l0HlBO7eyXzSZkJri/giphy.gif",
-        "https://media.giphy.com/media/xT5LMGfRsLUsmNDFG8/giphy.gif",
-        "https://media.giphy.com/media/3oEjI6SIIHBdRxXI40/giphy.gif",
-        "https://media.giphy.com/media/26ufdipQqU2lhNA4g/giphy.gif",
-        "https://media.giphy.com/media/xT9IgzoKnwFNmISR8I/giphy.gif"
-    )
+    val sampleGifs = emptyList<String>()
 
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -318,14 +311,7 @@ fun GifPickerGrid(onGifSelected: (String) -> Unit) {
 
 @Composable
 fun StickerPickerGrid(onStickerSelected: (String) -> Unit) {
-    val sampleStickers = listOf(
-        "https://api.iconify.design/fluent-emoji:cat-with-wry-smile.svg",
-        "https://api.iconify.design/fluent-emoji:fire.svg",
-        "https://api.iconify.design/fluent-emoji:party-popper.svg",
-        "https://api.iconify.design/fluent-emoji:red-heart.svg",
-        "https://api.iconify.design/fluent-emoji:thumbs-up.svg",
-        "https://api.iconify.design/fluent-emoji:smiling-face-with-sunglasses.svg"
-    )
+    val sampleStickers = emptyList<String>()
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),

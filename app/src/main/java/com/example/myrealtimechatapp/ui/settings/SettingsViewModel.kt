@@ -12,18 +12,22 @@ import com.example.myrealtimechatapp.util.LanguageManager
 import com.example.myrealtimechatapp.util.LocalStorageHelper
 import com.example.myrealtimechatapp.util.ThemeManager
 import com.example.myrealtimechatapp.util.ThemeMode
+import com.example.myrealtimechatapp.data.PrivacyRepository
+import com.example.myrealtimechatapp.data.PrivacyRepositoryImpl
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class SettingsViewModel : ViewModel() {
 
     private val languageManager = LanguageManager(MyApplication.appContext)
     private val themeManager = ThemeManager(MyApplication.appContext)
     private val localStorageHelper = LocalStorageHelper(MyApplication.appContext)
+    private val privacyRepository: PrivacyRepository = PrivacyRepositoryImpl()
 
     val currentLanguage: StateFlow<AppLanguage> = languageManager.currentLanguage
     val currentTheme: StateFlow<ThemeMode> = themeManager.currentTheme
@@ -33,6 +37,10 @@ class SettingsViewModel : ViewModel() {
 
     private val _restoreMessage = MutableStateFlow<String?>(null)
     val restoreMessage: StateFlow<String?> = _restoreMessage.asStateFlow()
+    private val _showOnlineStatus = MutableStateFlow(true)
+    val showOnlineStatus: StateFlow<Boolean> = _showOnlineStatus.asStateFlow()
+    private val _showNotificationPreview = MutableStateFlow(true)
+    val showNotificationPreview: StateFlow<Boolean> = _showNotificationPreview.asStateFlow()
 
     fun setLanguage(language: AppLanguage) {
         languageManager.setLanguage(language)
@@ -40,6 +48,44 @@ class SettingsViewModel : ViewModel() {
 
     fun setThemeMode(mode: ThemeMode) {
         themeManager.setThemeMode(mode)
+    }
+
+    fun setShowOnlineStatus(show: Boolean) {
+        _showOnlineStatus.value = show
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        viewModelScope.launch {
+            privacyRepository.updatePrivacy(uid, mapOf(
+                "showOnlineStatus" to show,
+                "showLastSeen" to show
+            ))
+        }
+    }
+
+    fun setShowNotificationPreview(show: Boolean) {
+        _showNotificationPreview.value = show
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        viewModelScope.launch {
+            privacyRepository.updatePrivacy(uid, mapOf("showNotificationPreview" to show))
+        }
+    }
+
+    fun deleteAccount(onComplete: (Boolean, String) -> Unit) {
+        val auth = FirebaseAuth.getInstance()
+        val user = auth.currentUser
+        val uid = user?.uid
+        if (uid == null) {
+            onComplete(false, "No signed-in account")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                privacyRepository.deleteAccountData(uid)
+                user.delete().await()
+                onComplete(true, "Account deleted")
+            } catch (e: Exception) {
+                onComplete(false, e.message ?: "Account deletion failed")
+            }
+        }
     }
 
     fun getString(key: String): String {

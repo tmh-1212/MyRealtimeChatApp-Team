@@ -15,5 +15,9 @@ data class ChatMessage(
     val replyToMessageId: String? = null,
     val replyToSenderName: String? = null,
     val replyToText: String? = null,
-    val reactions: Map<String, String> = emptyMap()
+    val reactions: Map<String, String> = emptyMap(),
+    val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
+    val deliveredTo: Map<String, Long> = emptyMap(),
+    val readBy: Map<String, Long> = emptyMap(),
+    val localError: String? = null
 )

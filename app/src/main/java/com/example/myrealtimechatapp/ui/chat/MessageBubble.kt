@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.myrealtimechatapp.model.ChatMessage
+import com.example.myrealtimechatapp.model.MessageDeliveryStatus
 import com.example.myrealtimechatapp.model.MessageType
 import com.example.myrealtimechatapp.util.AudioPlayer
 import java.text.SimpleDateFormat
@@ -98,6 +100,7 @@ fun MessageBubble(
     onReplyClick: (ChatMessage) -> Unit = {},
     onEditClick: (ChatMessage) -> Unit = {},
     onDeleteClick: (ChatMessage) -> Unit = {},
+    onRetryClick: (ChatMessage) -> Unit = {},
     onReactionSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -352,6 +355,14 @@ fun MessageBubble(
                                     }
                                 }
 
+                                MessageType.VIDEO -> {
+                                    Text(
+                                        text = message.text.ifEmpty { "🎬 Video" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentColor
+                                    )
+                                }
+
                                 MessageType.AUDIO -> {
                                     Column(
                                         modifier = Modifier
@@ -541,7 +552,23 @@ fun MessageBubble(
 
                             if (isMine && !message.isDeleted) {
                                 Spacer(modifier = Modifier.width(3.dp))
-                                if (message.isRead) {
+                                if (message.deliveryStatus == MessageDeliveryStatus.FAILED) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Retry failed message",
+                                        tint = Color(0xFFFFB74D),
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable { onRetryClick(message) }
+                                    )
+                                } else if (message.deliveryStatus == MessageDeliveryStatus.SENDING) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = "Sending",
+                                        tint = contentColor.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else if (message.deliveryStatus == MessageDeliveryStatus.READ || message.isRead || message.readBy.isNotEmpty()) {
                                     Icon(
                                         imageVector = Icons.Default.DoneAll,
                                         contentDescription = "Read",

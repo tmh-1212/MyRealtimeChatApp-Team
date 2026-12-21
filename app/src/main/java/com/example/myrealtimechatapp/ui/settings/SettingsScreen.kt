@@ -1,5 +1,6 @@
 package com.example.myrealtimechatapp.ui.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -25,12 +27,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +60,9 @@ fun SettingsScreen(
     val currentTheme by viewModel.currentTheme.collectAsState()
     val isRestoring by viewModel.isRestoring.collectAsState()
     val restoreMessage by viewModel.restoreMessage.collectAsState()
+    val showOnlineStatus by viewModel.showOnlineStatus.collectAsState()
+    val showNotificationPreview by viewModel.showNotificationPreview.collectAsState()
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -109,8 +119,28 @@ fun SettingsScreen(
                     ThemeOptionRow(
                         title = viewModel.getString("dark_mode"),
                         isSelected = currentTheme == ThemeMode.DARK,
-                        onClick = { viewModel.setThemeMode(ThemeMode.DARK) }
+                        onClick = { viewModel.setThemeMode(ThemeMode.DARK)                         }
                     )
+
+                    if (showDeleteDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showDeleteDialog = false },
+                            title = { Text("Delete account?") },
+                            text = { Text("This permanently removes your profile and account data from this app.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    showDeleteDialog = false
+                                    viewModel.deleteAccount { success, message ->
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                        if (success) onBackClick()
+                                    }
+                                }) { Text("Delete") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
+                            }
+                        )
+                    }
                 }
             }
 
@@ -151,6 +181,37 @@ fun SettingsScreen(
                     )
                     Text(text = "📥 Restore Chat History")
                 }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text(
+                text = "Privacy",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Show online status and last seen", modifier = Modifier.weight(1f))
+                Switch(checked = showOnlineStatus, onCheckedChange = viewModel::setShowOnlineStatus)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Show message previews in notifications", modifier = Modifier.weight(1f))
+                Switch(checked = showNotificationPreview, onCheckedChange = viewModel::setShowNotificationPreview)
+            }
+
+            OutlinedButton(
+                onClick = { showDeleteDialog = true },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) {
+                Text("Delete account")
             }
 
             Spacer(modifier = Modifier.height(20.dp))

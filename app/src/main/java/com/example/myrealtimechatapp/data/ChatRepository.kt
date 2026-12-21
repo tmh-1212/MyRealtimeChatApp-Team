@@ -3,6 +3,7 @@ package com.example.myrealtimechatapp.data
 import com.example.myrealtimechatapp.MyApplication
 import com.example.myrealtimechatapp.model.ChatMessage
 import com.example.myrealtimechatapp.model.MessageType
+import com.example.myrealtimechatapp.model.MessageDeliveryStatus
 import com.example.myrealtimechatapp.util.CryptoHelper
 import com.example.myrealtimechatapp.util.LocalStorageHelper
 import android.util.Log
@@ -10,6 +11,8 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -25,6 +28,8 @@ import java.util.UUID
 interface ChatRepository {
     fun getMessagesFlow(chatRoomId: String): Flow<List<ChatMessage>>
     suspend fun sendMessage(chatRoomId: String, message: ChatMessage)
+    suspend fun retryMessage(chatRoomId: String, message: ChatMessage)
+    suspend fun loadOlderMessages(chatRoomId: String, beforeTimestamp: Long, limit: Int = 50): List<ChatMessage>
     suspend fun deleteMessage(chatRoomId: String, messageId: String)
     suspend fun editMessage(chatRoomId: String, messageId: String, newText: String)
     suspend fun markMessagesAsRead(chatRoomId: String, currentUserId: String)
@@ -54,22 +59,7 @@ class ChatRepositoryImpl : ChatRepository {
     private fun getOrCreateRoomFlow(chatRoomId: String): MutableStateFlow<List<ChatMessage>> {
         return roomMessagesMap.getOrPut(chatRoomId) {
             val localCached = localStorageHelper.getMessages(chatRoomId)
-            val initial = if (localCached.isNotEmpty()) {
-                localCached
-            } else {
-                listOf(
-                    ChatMessage(
-                        id = "welcome_msg",
-                        senderId = "system_bot",
-                        senderName = "🤖 Habesha Chat Bot",
-                        text = "🔒 End-to-End Encrypted\nMessages in this chat are secured with AES-256 encryption.",
-                        messageType = MessageType.TEXT,
-                        timestamp = System.currentTimeMillis() - 600000,
-                        isRead = true
-                    )
-                )
-            }
-            MutableStateFlow(initial)
+            MutableStateFlow(localCached)
         }
     }
 
@@ -79,9 +69,14 @@ class ChatRepositoryImpl : ChatRepository {
 
         try {
             val firestore = FirebaseFirestore.getInstance()
+            firestore.firestoreSettings = FirebaseFirestoreSettings.Builder()
+                .setPersistenceEnabled(true)
+                .build()
             firestore.collection("chat_rooms")
                 .document(chatRoomId)
                 .collection("messages")
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(50)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
 
@@ -109,6 +104,15 @@ class ChatRepositoryImpl : ChatRepository {
                         val decryptedReplyText = encryptedReplyText?.let { CryptoHelper.decrypt(it, chatRoomId) }
                         @Suppress("UNCHECKED_CAST")
                         val reactions = doc.get("reactions") as? Map<String, String> ?: emptyMap()
+                        @Suppress("UNCHECKED_CAST")
+                        val deliveredTo = doc.get("deliveredTo") as? Map<String, Long> ?: emptyMap()
+                        @Suppress("UNCHECKED_CAST")
+                        val readBy = doc.get("readBy") as? Map<String, Long> ?: emptyMap()
+                        val deliveryStatus = try {
+                            MessageDeliveryStatus.valueOf(doc.getString("deliveryStatus") ?: "SENT")
+                        } catch (_: Exception) {
+                            MessageDeliveryStatus.SENT
+                        }
 
                         ChatMessage(
                             id = id,
@@ -125,7 +129,10 @@ class ChatRepositoryImpl : ChatRepository {
                             replyToMessageId = replyToMessageId,
                             replyToSenderName = replyToSenderName,
                             replyToText = decryptedReplyText,
-                            reactions = reactions
+                            reactions = reactions,
+                            deliveryStatus = deliveryStatus,
+                            deliveredTo = deliveredTo,
+                            readBy = readBy
                         )
                     }.sortedBy { it.timestamp }
 
@@ -149,7 +156,11 @@ class ChatRepositoryImpl : ChatRepository {
 
     override suspend fun sendMessage(chatRoomId: String, message: ChatMessage) {
         val msgId = if (message.id.isEmpty()) UUID.randomUUID().toString() else message.id
-        val newMsg = message.copy(id = msgId)
+        val newMsg = message.copy(
+            id = msgId,
+            deliveryStatus = MessageDeliveryStatus.SENDING,
+            localError = null
+        )
 
         // Instantly update local state & save to disk
         val flow = getOrCreateRoomFlow(chatRoomId)
@@ -157,38 +168,97 @@ class ChatRepositoryImpl : ChatRepository {
         flow.value = updated
         localStorageHelper.saveMessages(chatRoomId, updated)
 
-        if (!isFirebaseAvailable) return
-
-        scope.launch {
-            try {
-                val firestore = FirebaseFirestore.getInstance()
-                val encryptedText = CryptoHelper.encrypt(newMsg.text, chatRoomId)
-                val encryptedReplyText = newMsg.replyToText?.let { CryptoHelper.encrypt(it, chatRoomId) }
-
-                val data = hashMapOf(
-                    "senderId" to newMsg.senderId,
-                    "senderName" to newMsg.senderName,
-                    "senderAvatarUrl" to newMsg.senderAvatarUrl,
-                    "text" to encryptedText,
-                    "mediaUrl" to newMsg.mediaUrl,
-                    "messageType" to newMsg.messageType.name,
-                    "timestamp" to newMsg.timestamp,
-                    "isRead" to false,
-                    "isEdited" to false,
-                    "isDeleted" to false,
-                    "replyToMessageId" to newMsg.replyToMessageId,
-                    "replyToSenderName" to newMsg.replyToSenderName,
-                    "replyToText" to encryptedReplyText
-                )
-                firestore.collection("chat_rooms")
-                    .document(chatRoomId)
-                    .collection("messages")
-                    .document(msgId)
-                    .set(data)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        if (!isFirebaseAvailable) {
+            updateDeliveryStatus(chatRoomId, msgId, MessageDeliveryStatus.FAILED, "Offline: message waiting to sync")
+            return
         }
+
+        try {
+            val firestore = FirebaseFirestore.getInstance()
+            val encryptedText = CryptoHelper.encrypt(newMsg.text, chatRoomId)
+            val encryptedReplyText = newMsg.replyToText?.let { CryptoHelper.encrypt(it, chatRoomId) }
+
+            val data = hashMapOf(
+                "senderId" to newMsg.senderId,
+                "senderName" to newMsg.senderName,
+                "senderAvatarUrl" to newMsg.senderAvatarUrl,
+                "text" to encryptedText,
+                "mediaUrl" to newMsg.mediaUrl,
+                "messageType" to newMsg.messageType.name,
+                "timestamp" to newMsg.timestamp,
+                "isRead" to false,
+                "isEdited" to false,
+                "isDeleted" to false,
+                "replyToMessageId" to newMsg.replyToMessageId,
+                "replyToSenderName" to newMsg.replyToSenderName,
+                "replyToText" to encryptedReplyText,
+                "deliveryStatus" to "SENT",
+                "deliveredTo" to emptyMap<String, Long>(),
+                "readBy" to emptyMap<String, Long>()
+            )
+            firestore.collection("chat_rooms")
+                .document(chatRoomId)
+                .collection("messages")
+                .document(msgId)
+                .set(data)
+                .await()
+            updateDeliveryStatus(chatRoomId, msgId, MessageDeliveryStatus.SENT, null)
+        } catch (e: Exception) {
+            updateDeliveryStatus(chatRoomId, msgId, MessageDeliveryStatus.FAILED, e.message ?: "Send failed")
+            throw e
+        }
+    }
+
+    override suspend fun retryMessage(chatRoomId: String, message: ChatMessage) {
+        sendMessage(chatRoomId, message.copy(deliveryStatus = MessageDeliveryStatus.SENDING, localError = null))
+    }
+
+    override suspend fun loadOlderMessages(chatRoomId: String, beforeTimestamp: Long, limit: Int): List<ChatMessage> {
+        if (!isFirebaseAvailable) return emptyList()
+        val snapshot = FirebaseFirestore.getInstance()
+            .collection("chat_rooms")
+            .document(chatRoomId)
+            .collection("messages")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .whereLessThan("timestamp", beforeTimestamp)
+            .limit(limit.toLong())
+            .get()
+            .await()
+
+        return snapshot.documents.mapNotNull { doc ->
+            val encryptedText = doc.getString("text") ?: ""
+            val encryptedReplyText = doc.getString("replyToText")
+            ChatMessage(
+                id = doc.id,
+                senderId = doc.getString("senderId") ?: "",
+                senderName = doc.getString("senderName") ?: "",
+                senderAvatarUrl = doc.getString("senderAvatarUrl"),
+                text = CryptoHelper.decrypt(encryptedText, chatRoomId),
+                mediaUrl = doc.getString("mediaUrl"),
+                messageType = try {
+                    MessageType.valueOf(doc.getString("messageType") ?: MessageType.TEXT.name)
+                } catch (_: Exception) {
+                    MessageType.TEXT
+                },
+                timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis(),
+                isRead = doc.getBoolean("isRead") ?: false,
+                isEdited = doc.getBoolean("isEdited") ?: false,
+                isDeleted = doc.getBoolean("isDeleted") ?: false,
+                replyToMessageId = doc.getString("replyToMessageId"),
+                replyToSenderName = doc.getString("replyToSenderName"),
+                replyToText = encryptedReplyText?.let { CryptoHelper.decrypt(it, chatRoomId) },
+                reactions = @Suppress("UNCHECKED_CAST") (doc.get("reactions") as? Map<String, String> ?: emptyMap())
+            )
+        }.sortedBy { it.timestamp }
+    }
+
+    private fun updateDeliveryStatus(chatRoomId: String, messageId: String, status: MessageDeliveryStatus, error: String?) {
+        val flow = getOrCreateRoomFlow(chatRoomId)
+        val updated = flow.value.map { message ->
+            if (message.id == messageId) message.copy(deliveryStatus = status, localError = error) else message
+        }
+        flow.value = updated
+        localStorageHelper.saveMessages(chatRoomId, updated)
     }
 
     override suspend fun deleteMessage(chatRoomId: String, messageId: String) {
@@ -254,7 +324,9 @@ class ChatRepositoryImpl : ChatRepository {
     override suspend fun markMessagesAsRead(chatRoomId: String, currentUserId: String) {
         val flow = getOrCreateRoomFlow(chatRoomId)
         val updated = flow.value.map { msg ->
-            if (msg.senderId != currentUserId) msg.copy(isRead = true) else msg
+            if (msg.senderId != currentUserId) {
+                msg.copy(isRead = true, readBy = msg.readBy + (currentUserId to System.currentTimeMillis()))
+            } else msg
         }
         flow.value = updated
         localStorageHelper.saveMessages(chatRoomId, updated)
@@ -274,7 +346,12 @@ class ChatRepositoryImpl : ChatRepository {
                             val senderId = doc.getString("senderId") ?: ""
                             val isRead = doc.getBoolean("isRead") ?: false
                             if (senderId.isNotEmpty() && senderId != currentUserId && !isRead) {
-                                doc.reference.update("isRead", true)
+                                doc.reference.update(
+                                    mapOf(
+                                        "isRead" to true,
+                                        "readBy.$currentUserId" to System.currentTimeMillis()
+                                    )
+                                )
                             }
                         }
                     }

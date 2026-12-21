@@ -12,6 +12,8 @@ import com.example.myrealtimechatapp.data.MediaRepository
 import com.example.myrealtimechatapp.data.MediaRepositoryImpl
 import com.example.myrealtimechatapp.data.UserRepository
 import com.example.myrealtimechatapp.data.UserRepositoryImpl
+import com.example.myrealtimechatapp.data.PrivacyRepository
+import com.example.myrealtimechatapp.data.PrivacyRepositoryImpl
 import com.example.myrealtimechatapp.model.ChatMessage
 import com.example.myrealtimechatapp.model.MessageType
 import com.example.myrealtimechatapp.util.ImageCompressor
@@ -33,7 +35,8 @@ import java.util.Locale
 class ChatViewModel(
     private val repository: ChatRepository = ChatRepositoryImpl(),
     private val userRepository: UserRepository = UserRepositoryImpl(),
-    private val mediaRepository: MediaRepository = MediaRepositoryImpl()
+    private val mediaRepository: MediaRepository = MediaRepositoryImpl(),
+    private val privacyRepository: PrivacyRepository = PrivacyRepositoryImpl()
 ) : ViewModel() {
 
     private val firebaseAuth: FirebaseAuth? by lazy {
@@ -208,6 +211,7 @@ class ChatViewModel(
         if (!message.isDeleted) {
             val summaryText = when (message.messageType) {
                 MessageType.IMAGE -> "🖼 Photo"
+                MessageType.VIDEO -> "🎬 Video"
                 MessageType.AUDIO -> "🎵 Voice note"
                 MessageType.DOCUMENT -> "📄 Document"
                 MessageType.PAYMENT -> "💸 Payment"
@@ -341,6 +345,47 @@ class ChatViewModel(
     fun deleteMessage(messageId: String) {
         viewModelScope.launch {
             repository.deleteMessage(currentChatRoomId, messageId)
+        }
+    }
+
+    fun blockRecipient(onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                privacyRepository.blockUser(currentUserId, otherUserId)
+                onComplete(true)
+            } catch (_: Exception) {
+                onComplete(false)
+            }
+        }
+    }
+
+    fun reportRecipient(reason: String, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                privacyRepository.reportUser(currentUserId, otherUserId, reason)
+                onComplete(true)
+            } catch (_: Exception) {
+                onComplete(false)
+            }
+        }
+    }
+
+    fun retryMessage(message: ChatMessage) {
+        viewModelScope.launch {
+            try {
+                repository.retryMessage(currentChatRoomId, message)
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Failed to retry message ${message.id}", e)
+            }
+        }
+    }
+
+    suspend fun loadOlderMessages(limit: Int = 50) {
+        val oldestTimestamp = _messages.value.minOfOrNull { it.timestamp } ?: return
+        val older = repository.loadOlderMessages(currentChatRoomId, oldestTimestamp, limit)
+        if (older.isNotEmpty()) {
+            _messages.value = (older + _messages.value).distinctBy { it.id }.sortedBy { it.timestamp }
+            localStorageHelper.saveMessages(currentChatRoomId, _messages.value)
         }
     }
 
