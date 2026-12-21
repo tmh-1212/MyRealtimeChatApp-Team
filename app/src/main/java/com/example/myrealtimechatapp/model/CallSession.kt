@@ -9,6 +9,7 @@ enum class CallStatus {
     CALLING,
     ACCEPTED,
     REJECTED,
+    MISSED,
     ENDED
 }
 

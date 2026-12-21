@@ -80,7 +80,9 @@ fun CallScreen(
         }
     }
 
-    if (session == null || session?.status == CallStatus.ENDED || session?.status == CallStatus.REJECTED) {
+    if (session == null || session?.status == CallStatus.ENDED
+        || session?.status == CallStatus.REJECTED || session?.status == CallStatus.MISSED
+    ) {
         onCallEnded()
     }
 
@@ -101,6 +103,7 @@ fun CallScreen(
         CallStatus.CALLING -> "📞 Calling..."
         CallStatus.ACCEPTED -> "🟢 Connected ($durationText)"
         CallStatus.REJECTED -> "🔴 Call Rejected"
+        CallStatus.MISSED -> "🔴 Call Missed"
         CallStatus.ENDED -> "🔴 Call Ended"
         else -> "Calling..."
     }

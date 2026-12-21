@@ -632,6 +632,33 @@ describe('Firestore Security Rules Comprehensive Tests', () => {
       );
     });
 
+    it('allows receiver to mark a calling session as MISSED without changing call details', async () => {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().collection('calls').doc('expiredCall').set({
+          callId: 'expiredCall',
+          chatRoomId: 'userA_userB',
+          callerId: 'userA',
+          callerName: 'User A',
+          receiverId: 'userB',
+          receiverName: 'User B',
+          callType: 'VIDEO',
+          status: 'CALLING',
+          timestamp: Date.now() - 60000
+        });
+      });
+
+      const receiverDb = testEnv.authenticatedContext('userB').firestore();
+      await assertSucceeds(
+        receiverDb.collection('calls').doc('expiredCall').update({ status: 'MISSED' })
+      );
+      await assertFails(
+        receiverDb.collection('calls').doc('expiredCall').update({
+          status: 'MISSED',
+          callerName: 'Tampered'
+        })
+      );
+    });
+
     it('allows caller or receiver to update call status to ENDED', async () => {
       await testEnv.withSecurityRulesDisabled(async (context) => {
         await context.firestore().collection('calls').doc('call1').set({

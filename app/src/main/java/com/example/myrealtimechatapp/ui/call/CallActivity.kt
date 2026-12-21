@@ -217,9 +217,11 @@ class CallActivity : ComponentActivity() {
             val currentStatus = callSessionState?.status
             val isAnsweredInFirestore = currentStatus == CallStatus.ACCEPTED
 
-            // REALTIME TERMINATION LISTENER: Close activity locally when exact callId status becomes ENDED or REJECTED
+            // Close locally when the exact call is rejected, missed, or ended.
             LaunchedEffect(currentStatus) {
-                if (currentStatus == CallStatus.ENDED || currentStatus == CallStatus.REJECTED) {
+                if (currentStatus == CallStatus.ENDED || currentStatus == CallStatus.REJECTED
+                    || currentStatus == CallStatus.MISSED
+                ) {
                     Log.d("CallActivity", "Observed status $currentStatus for callId $callId. Closing call locally.")
                     closeCallLocally()
                 }

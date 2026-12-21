@@ -288,6 +288,12 @@ service cloud.firestore {
                         && request.resource.data.status in ['ACCEPTED', 'REJECTED']
                       )
                       || (
+                        request.auth.uid == resource.data.receiverId
+                        && resource.data.status == 'CALLING'
+                        && request.resource.data.status == 'MISSED'
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                      )
+                      || (
                         request.auth.uid in [resource.data.callerId, resource.data.receiverId]
                         && request.resource.data.status == 'ENDED'
                         && resource.data.status != 'ENDED'
