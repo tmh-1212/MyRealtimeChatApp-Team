@@ -56,6 +56,7 @@ class GroupRepositoryImpl : GroupRepository {
                 "description" to newGroup.description,
                 "adminId" to newGroup.adminId,
                 "memberIds" to newGroup.memberIds,
+                "avatarUrl" to newGroup.avatarUrl,
                 "createdAt" to newGroup.createdAt
             )
             firestore.collection("groups").document(groupId).set(data)
@@ -85,6 +86,7 @@ class GroupRepositoryImpl : GroupRepository {
                             val name = doc.getString("name") ?: ""
                             val description = doc.getString("description") ?: ""
                             val adminId = doc.getString("adminId") ?: ""
+                            val avatarUrl = doc.getString("avatarUrl")
                             @Suppress("UNCHECKED_CAST")
                             val memberIds = doc.get("memberIds") as? List<String> ?: emptyList()
                             val createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
@@ -95,6 +97,7 @@ class GroupRepositoryImpl : GroupRepository {
                                 description = description,
                                 adminId = adminId,
                                 memberIds = memberIds,
+                                avatarUrl = avatarUrl,
                                 createdAt = createdAt
                             )
                         }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 interface ChatRepository {
     fun getMessagesFlow(chatRoomId: String): Flow<List<ChatMessage>>
@@ -31,9 +32,21 @@ interface ChatRepository {
     suspend fun setTypingStatus(chatRoomId: String, userId: String, isTyping: Boolean)
     fun getTypingStatusFlow(chatRoomId: String, otherUserId: String): Flow<Boolean>
     suspend fun setReaction(chatRoomId: String, messageId: String, emoji: String?, userId: String)
+    suspend fun clearChatHistory(chatRoomId: String, deleteSentForEveryone: Boolean = false, currentUserId: String = "")
+    suspend fun deleteSentMessagesInRoom(chatRoomId: String, senderId: String, textOnly: Boolean = true)
+    suspend fun deleteSentTextHistory(currentUserId: String)
+    suspend fun clearAllChatHistory()
+    fun restoreRoomMessages(chatRoomId: String, messages: List<ChatMessage>)
 }
 
 class ChatRepositoryImpl : ChatRepository {
+
+    companion object {
+        private const val DELETED_MESSAGE_PLACEHOLDER = "ይህ መልእክት ተሰርዟል"
+        private val roomMessagesMap = ConcurrentHashMap<String, MutableStateFlow<List<ChatMessage>>>()
+        private val roomListeningSet = ConcurrentHashMap.newKeySet<String>()
+        private val mockTypingMap = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
+    }
 
     private val scope = CoroutineScope(Dispatchers.IO)
     private val localStorageHelper by lazy { LocalStorageHelper(MyApplication.appContext) }
@@ -47,16 +60,14 @@ class ChatRepositoryImpl : ChatRepository {
         }
     }
 
-    private val roomMessagesMap = mutableMapOf<String, MutableStateFlow<List<ChatMessage>>>()
-    private val roomListeningSet = mutableSetOf<String>()
-    private val mockTypingMap = mutableMapOf<String, MutableStateFlow<Boolean>>()
-
     private fun getOrCreateRoomFlow(chatRoomId: String): MutableStateFlow<List<ChatMessage>> {
         return roomMessagesMap.getOrPut(chatRoomId) {
+            val clearedAt = localStorageHelper.getChatClearedAt(chatRoomId)
             val localCached = localStorageHelper.getMessages(chatRoomId)
+                .filter { (it.id == "welcome_msg" && clearedAt == 0L) || it.timestamp > clearedAt }
             val initial = if (localCached.isNotEmpty()) {
                 localCached
-            } else {
+            } else if (clearedAt == 0L) {
                 listOf(
                     ChatMessage(
                         id = "welcome_msg",
@@ -68,14 +79,15 @@ class ChatRepositoryImpl : ChatRepository {
                         isRead = true
                     )
                 )
+            } else {
+                emptyList()
             }
             MutableStateFlow(initial)
         }
     }
 
     private fun startFirestoreListenerIfNeeded(chatRoomId: String) {
-        if (!isFirebaseAvailable || roomListeningSet.contains(chatRoomId)) return
-        roomListeningSet.add(chatRoomId)
+        if (!isFirebaseAvailable || !roomListeningSet.add(chatRoomId)) return
 
         try {
             val firestore = FirebaseFirestore.getInstance()
@@ -84,6 +96,8 @@ class ChatRepositoryImpl : ChatRepository {
                 .collection("messages")
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
+
+                    val clearedAt = localStorageHelper.getChatClearedAt(chatRoomId)
 
                     val remoteMessages = snapshot.documents.mapNotNull { doc ->
                         val id = doc.id
@@ -99,7 +113,8 @@ class ChatRepositoryImpl : ChatRepository {
                         } catch (e: Exception) {
                             MessageType.TEXT
                         }
-                        val timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
+                        val timestamp = doc.getLong("timestamp")
+                            ?: if (clearedAt == 0L) System.currentTimeMillis() else 0L
                         val isRead = doc.getBoolean("isRead") ?: false
                         val isEdited = doc.getBoolean("isEdited") ?: false
                         val isDeleted = doc.getBoolean("isDeleted") ?: false
@@ -127,17 +142,31 @@ class ChatRepositoryImpl : ChatRepository {
                             replyToText = decryptedReplyText,
                             reactions = reactions
                         )
-                    }.sortedBy { it.timestamp }
+                    }.filter { it.timestamp > clearedAt }
+                        .sortedBy { it.timestamp }
 
                     val flow = getOrCreateRoomFlow(chatRoomId)
-                    val merged = (remoteMessages + flow.value)
+                    val localDeletedIds = flow.value.filter { it.isDeleted }.map { it.id }.toSet()
+                    val validLocalMessages = flow.value.filter {
+                        (it.id == "welcome_msg" && clearedAt == 0L) || it.timestamp > clearedAt
+                    }
+
+                    val merged = (remoteMessages + validLocalMessages)
                         .distinctBy { it.id }
+                        .map { msg ->
+                            if (localDeletedIds.contains(msg.id) && !msg.isDeleted) {
+                                msg.copy(isDeleted = true, text = DELETED_MESSAGE_PLACEHOLDER)
+                            } else {
+                                msg
+                            }
+                        }
                         .sortedBy { it.timestamp }
 
                     flow.value = merged
                     localStorageHelper.saveMessages(chatRoomId, merged)
                 }
         } catch (e: Exception) {
+            roomListeningSet.remove(chatRoomId)
             e.printStackTrace()
         }
     }
@@ -194,17 +223,17 @@ class ChatRepositoryImpl : ChatRepository {
     override suspend fun deleteMessage(chatRoomId: String, messageId: String) {
         val flow = getOrCreateRoomFlow(chatRoomId)
         val updated = flow.value.map { msg ->
-            if (msg.id == messageId) msg.copy(isDeleted = true, text = "ይህ መልእክት ተሰርዟል") else msg
+            if (msg.id == messageId) msg.copy(isDeleted = true, text = DELETED_MESSAGE_PLACEHOLDER) else msg
         }
         flow.value = updated
         localStorageHelper.saveMessages(chatRoomId, updated)
 
-        if (!isFirebaseAvailable) return
+        if (!isFirebaseAvailable || messageId == "welcome_msg") return
 
         scope.launch {
             try {
                 val firestore = FirebaseFirestore.getInstance()
-                val encryptedDeletedText = CryptoHelper.encrypt("ይህ መልእክት ተሰርዟል", chatRoomId)
+                val encryptedDeletedText = CryptoHelper.encrypt(DELETED_MESSAGE_PLACEHOLDER, chatRoomId)
                 firestore.collection("chat_rooms")
                     .document(chatRoomId)
                     .collection("messages")
@@ -214,9 +243,9 @@ class ChatRepositoryImpl : ChatRepository {
                             "isDeleted" to true,
                             "text" to encryptedDeletedText
                         )
-                    )
+                    ).await()
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e("ChatRepository", "Error deleting message $messageId in $chatRoomId: ${e.message}", e)
             }
         }
     }
@@ -358,6 +387,155 @@ class ChatRepositoryImpl : ChatRepository {
         } catch (e: Exception) {
             Log.e("ChatRepository", "Error setting reaction for message $messageId: ${e.message}", e)
             throw e
+        }
+    }
+
+    override suspend fun clearChatHistory(
+        chatRoomId: String,
+        deleteSentForEveryone: Boolean,
+        currentUserId: String
+    ) {
+        if (chatRoomId.isEmpty()) return
+
+        if (deleteSentForEveryone && currentUserId.isNotEmpty() && isFirebaseAvailable) {
+            softDeleteUserMessagesInFirestore(chatRoomId, currentUserId, textOnly = false)
+        }
+
+        localStorageHelper.clearMessages(chatRoomId)
+        roomMessagesMap[chatRoomId]?.value = emptyList()
+    }
+
+    override suspend fun deleteSentMessagesInRoom(
+        chatRoomId: String,
+        senderId: String,
+        textOnly: Boolean
+    ) {
+        if (chatRoomId.isEmpty() || senderId.isEmpty()) return
+
+        val updatedLocal = localStorageHelper.deleteSentMessagesInLocalCache(
+            chatRoomId = chatRoomId,
+            senderId = senderId,
+            deletedPlaceholder = DELETED_MESSAGE_PLACEHOLDER,
+            textOnly = textOnly
+        )
+
+        val flow = roomMessagesMap[chatRoomId]
+        if (flow != null) {
+            flow.value = flow.value.map { msg ->
+                val matchesType = !textOnly || msg.messageType == MessageType.TEXT
+                if (msg.senderId == senderId && matchesType && !msg.isDeleted) {
+                    msg.copy(isDeleted = true, text = DELETED_MESSAGE_PLACEHOLDER)
+                } else {
+                    msg
+                }
+            }
+            if (updatedLocal.isEmpty() && flow.value.isNotEmpty()) {
+                localStorageHelper.saveMessages(chatRoomId, flow.value)
+            }
+        }
+
+        if (isFirebaseAvailable) {
+            softDeleteUserMessagesInFirestore(chatRoomId, senderId, textOnly = textOnly)
+        }
+    }
+
+    override suspend fun deleteSentTextHistory(currentUserId: String) {
+        if (currentUserId.isEmpty()) return
+
+        val roomIds = mutableSetOf<String>()
+        roomIds.addAll(localStorageHelper.getAllCachedChatRoomIds())
+        roomIds.addAll(roomMessagesMap.keys)
+        roomIds.add("global_public_room")
+
+        if (isFirebaseAvailable) {
+            try {
+                val firestore = FirebaseFirestore.getInstance()
+                val activeChatsSnapshot = firestore.collection("user_chats")
+                    .document(currentUserId)
+                    .collection("active_chats")
+                    .get()
+                    .await()
+                for (doc in activeChatsSnapshot.documents) {
+                    val otherId = doc.id
+                    if (otherId.isNotEmpty()) {
+                        val roomId = if (currentUserId < otherId) "${currentUserId}_$otherId" else "${otherId}_$currentUserId"
+                        roomIds.add(roomId)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("ChatRepository", "Failed to fetch active_chats for sent text cleanup: ${e.message}", e)
+            }
+
+            try {
+                val firestore = FirebaseFirestore.getInstance()
+                val groupsSnapshot = firestore.collection("groups")
+                    .whereArrayContains("memberIds", currentUserId)
+                    .get()
+                    .await()
+                for (doc in groupsSnapshot.documents) {
+                    roomIds.add("group_${doc.id}")
+                }
+            } catch (e: Exception) {
+                Log.e("ChatRepository", "Failed to fetch groups for sent text cleanup: ${e.message}", e)
+            }
+        }
+
+        for (roomId in roomIds) {
+            deleteSentMessagesInRoom(roomId, currentUserId, textOnly = true)
+        }
+    }
+
+    override suspend fun clearAllChatHistory() {
+        localStorageHelper.clearAllChatHistory()
+        roomMessagesMap.values.forEach { flow ->
+            flow.value = emptyList()
+        }
+    }
+
+    override fun restoreRoomMessages(chatRoomId: String, messages: List<ChatMessage>) {
+        if (chatRoomId.isEmpty()) return
+        val sorted = messages.sortedBy { it.timestamp }
+        localStorageHelper.resetChatClearedAt(chatRoomId)
+        localStorageHelper.saveMessages(chatRoomId, sorted)
+        roomMessagesMap[chatRoomId]?.value = sorted
+    }
+
+    private suspend fun softDeleteUserMessagesInFirestore(
+        chatRoomId: String,
+        senderId: String,
+        textOnly: Boolean
+    ) {
+        try {
+            val firestore = FirebaseFirestore.getInstance()
+            val snapshot = firestore.collection("chat_rooms")
+                .document(chatRoomId)
+                .collection("messages")
+                .whereEqualTo("senderId", senderId)
+                .get()
+                .await()
+
+            val encryptedDeletedText = CryptoHelper.encrypt(DELETED_MESSAGE_PLACEHOLDER, chatRoomId)
+            val docsToUpdate = snapshot.documents.filter { doc ->
+                val isDeleted = doc.getBoolean("isDeleted") ?: false
+                val msgType = doc.getString("messageType") ?: MessageType.TEXT.name
+                !isDeleted && (!textOnly || msgType == MessageType.TEXT.name)
+            }
+
+            for (chunk in docsToUpdate.chunked(450)) {
+                val batch = firestore.batch()
+                for (doc in chunk) {
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "isDeleted" to true,
+                            "text" to encryptedDeletedText
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+        } catch (e: Exception) {
+            Log.e("ChatRepository", "Error soft-deleting sent messages in $chatRoomId: ${e.message}", e)
         }
     }
 }

@@ -63,6 +63,9 @@ class ChatViewModel(
     private val _recipientOnlineStatus = MutableStateFlow("offline")
     val recipientOnlineStatus: StateFlow<String> = _recipientOnlineStatus.asStateFlow()
 
+    private val _isChatMuted = MutableStateFlow(false)
+    val isChatMuted: StateFlow<Boolean> = _isChatMuted.asStateFlow()
+
     private val _inputText = MutableStateFlow("")
     val inputText: StateFlow<String> = _inputText.asStateFlow()
 
@@ -89,10 +92,21 @@ class ChatViewModel(
 
     private var typingJob: Job? = null
     private var recordingTimerJob: Job? = null
+    private var onlineStatusJob: Job? = null
+    private var messagesJob: Job? = null
+    private var typingListenerJob: Job? = null
     private var isCurrentlyTypingInFirestore = false
     private var previousMessageCount = 0
 
     fun setRecipient(targetUserId: String) {
+        onlineStatusJob?.cancel()
+        messagesJob?.cancel()
+        typingListenerJob?.cancel()
+        previousMessageCount = 0
+        _editingMessage.value = null
+        _replyingMessage.value = null
+        _isOtherUserTyping.value = false
+
         otherUserId = targetUserId
         val myId = currentUserId
         currentChatRoomId = if (targetUserId == "public_global_room") {
@@ -104,13 +118,14 @@ class ChatViewModel(
         } else {
             "${targetUserId}_${myId}"
         }
+        _isChatMuted.value = localStorageHelper.isChatMuted(currentChatRoomId)
 
         viewModelScope.launch(Dispatchers.IO) {
             userRepository.setUserOnlineStatus(currentUserId, true)
             repository.markMessagesAsRead(currentChatRoomId, currentUserId)
         }
 
-        viewModelScope.launch {
+        onlineStatusJob = viewModelScope.launch {
             userRepository.getUserOnlineStatusFlow(targetUserId).collect { (isOnline, lastSeen) ->
                 val now = System.currentTimeMillis()
                 if (isOnline && (now - lastSeen < 120000L)) {
@@ -126,11 +141,11 @@ class ChatViewModel(
             }
         }
 
-        viewModelScope.launch {
+        messagesJob = viewModelScope.launch {
             repository.getMessagesFlow(currentChatRoomId).collect { msgList ->
                 if (previousMessageCount > 0 && msgList.size > previousMessageCount) {
                     val latest = msgList.lastOrNull()
-                    if (latest != null && latest.senderId != currentUserId) {
+                    if (latest != null && latest.senderId != currentUserId && !_isChatMuted.value) {
                         SoundFXHelper.playReceivedSound()
                     }
                 }
@@ -146,7 +161,7 @@ class ChatViewModel(
             }
         }
 
-        viewModelScope.launch {
+        typingListenerJob = viewModelScope.launch {
             repository.getTypingStatusFlow(currentChatRoomId, targetUserId).collect { typing ->
                 _isOtherUserTyping.value = typing
             }
@@ -162,6 +177,7 @@ class ChatViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 repository.setTypingStatus(currentChatRoomId, currentUserId, true)
             }
+
         }
 
         typingJob?.cancel()
@@ -172,6 +188,12 @@ class ChatViewModel(
                 repository.setTypingStatus(currentChatRoomId, currentUserId, false)
             }
         }
+    }
+
+    fun toggleChatMuted() {
+        val isMuted = !_isChatMuted.value
+        localStorageHelper.setChatMuted(currentChatRoomId, isMuted)
+        _isChatMuted.value = isMuted
     }
 
     fun setRecordingState(recording: Boolean) {
@@ -341,6 +363,70 @@ class ChatViewModel(
     fun deleteMessage(messageId: String) {
         viewModelScope.launch {
             repository.deleteMessage(currentChatRoomId, messageId)
+        }
+    }
+
+    fun clearChatHistory(
+        deleteSentForEveryone: Boolean = false,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                repository.clearChatHistory(
+                    chatRoomId = currentChatRoomId,
+                    deleteSentForEveryone = deleteSentForEveryone,
+                    currentUserId = currentUserId
+                )
+                previousMessageCount = 0
+                _editingMessage.value = null
+                _replyingMessage.value = null
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Error clearing chat history: ${e.message}", e)
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun deleteSentTextInCurrentChat(onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                repository.deleteSentMessagesInRoom(
+                    chatRoomId = currentChatRoomId,
+                    senderId = currentUserId,
+                    textOnly = true
+                )
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Error deleting sent text messages: ${e.message}", e)
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun deleteChat(onComplete: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.clearChatHistory(
+                    chatRoomId = currentChatRoomId,
+                    deleteSentForEveryone = false,
+                    currentUserId = currentUserId
+                )
+                if (otherUserId.isNotEmpty() &&
+                    otherUserId != "public_global_room" &&
+                    !otherUserId.startsWith("group_")
+                ) {
+                    userRepository.removeActiveChatUser(currentUserId, otherUserId)
+                }
+                previousMessageCount = 0
+                _inputText.value = ""
+                _editingMessage.value = null
+                _replyingMessage.value = null
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Error deleting chat: ${e.message}", e)
+            } finally {
+                onComplete()
+            }
         }
     }
 

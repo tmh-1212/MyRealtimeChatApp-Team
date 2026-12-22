@@ -6,5 +6,6 @@ data class ChatGroup(
     val description: String = "",
     val adminId: String = "",
     val memberIds: List<String> = emptyList(),
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val avatarUrl: String? = null
 )

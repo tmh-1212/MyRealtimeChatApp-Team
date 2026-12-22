@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.myrealtimechatapp.MyApplication
+import com.example.myrealtimechatapp.data.ChatRepository
+import com.example.myrealtimechatapp.data.ChatRepositoryImpl
 import com.example.myrealtimechatapp.model.ChatMessage
 import com.example.myrealtimechatapp.model.MessageType
 import com.example.myrealtimechatapp.util.AppLanguage
@@ -19,7 +21,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class SettingsViewModel : ViewModel() {
+class SettingsViewModel(
+    private val chatRepository: ChatRepository = ChatRepositoryImpl()
+) : ViewModel() {
 
     private val languageManager = LanguageManager(MyApplication.appContext)
     private val themeManager = ThemeManager(MyApplication.appContext)
@@ -72,7 +76,7 @@ class SettingsViewModel : ViewModel() {
                                         )
                                     }
                                     if (list.isNotEmpty()) {
-                                        localStorageHelper.saveMessages(roomId, list)
+                                        chatRepository.restoreRoomMessages(roomId, list)
                                     }
                                 }
                             }
