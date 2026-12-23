@@ -359,7 +359,51 @@ class ChatViewModel(
             repository.sendMessage(currentChatRoomId, message)
         }
     }
+    fun forwardMessage(message: ChatMessage, recipientIds: List<String>) {
+        if (message.isDeleted || recipientIds.isEmpty()) return
 
+        viewModelScope.launch {
+            try {
+                recipientIds.distinct()
+                    .filter { it.isNotBlank() && it != currentUserId }
+                    .forEach { recipientId ->
+
+                        val destinationRoomId = when {
+                            recipientId.startsWith("group_") -> recipientId
+
+                            currentUserId < recipientId ->
+                                "${currentUserId}_${recipientId}"
+
+                            else ->
+                                "${recipientId}_${currentUserId}"
+                        }
+
+                        val forwardedMessage = message.copy(
+                            id = "",
+                            senderId = currentUserId,
+                            senderName = currentUserName,
+                            senderAvatarUrl = currentUserAvatarUrl,
+                            timestamp = System.currentTimeMillis(),
+                            isRead = false,
+                            isEdited = false,
+                            isForwarded = true,
+                            isDeleted = false,
+                            replyToMessageId = null,
+                            replyToSenderName = null,
+                            replyToText = null,
+                            reactions = emptyMap()
+                        )
+
+                        repository.sendMessage(
+                            destinationRoomId,
+                            forwardedMessage
+                        )
+                    }
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Error forwarding message: ${e.message}", e)
+            }
+        }
+    }
     fun deleteMessage(messageId: String) {
         viewModelScope.launch {
             repository.deleteMessage(currentChatRoomId, messageId)
