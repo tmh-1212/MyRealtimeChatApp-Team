@@ -1,9 +1,12 @@
 package com.example.myrealtimechatapp.ui.group
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.myrealtimechatapp.data.GroupRepository
 import com.example.myrealtimechatapp.data.GroupRepositoryImpl
+import com.example.myrealtimechatapp.data.MediaRepository
+import com.example.myrealtimechatapp.data.MediaRepositoryImpl
 import com.example.myrealtimechatapp.data.UserRepository
 import com.example.myrealtimechatapp.data.UserRepositoryImpl
 import com.example.myrealtimechatapp.model.ChatGroup
@@ -18,7 +21,8 @@ import kotlinx.coroutines.launch
 
 class CreateGroupViewModel(
     private val groupRepository: GroupRepository = GroupRepositoryImpl(),
-    private val userRepository: UserRepository = UserRepositoryImpl()
+    private val userRepository: UserRepository = UserRepositoryImpl(),
+    private val mediaRepository: MediaRepository = MediaRepositoryImpl()
 ) : ViewModel() {
 
     private val auth: FirebaseAuth? by lazy {
@@ -33,6 +37,9 @@ class CreateGroupViewModel(
 
     private val _groupDescription = MutableStateFlow("")
     val groupDescription: StateFlow<String> = _groupDescription.asStateFlow()
+
+    private val _groupImageUri = MutableStateFlow<Uri?>(null)
+    val groupImageUri: StateFlow<Uri?> = _groupImageUri.asStateFlow()
 
     private val _selectedMemberIds = MutableStateFlow<Set<String>>(emptySet())
     val selectedMemberIds: StateFlow<Set<String>> = _selectedMemberIds.asStateFlow()
@@ -55,6 +62,10 @@ class CreateGroupViewModel(
         _groupDescription.value = value
     }
 
+    fun onGroupImageSelected(uri: Uri) {
+        _groupImageUri.value = uri
+    }
+
     fun toggleMemberSelection(userId: String) {
         val current = _selectedMemberIds.value.toMutableSet()
         if (current.contains(userId)) {
@@ -73,11 +84,13 @@ class CreateGroupViewModel(
             _isCreating.value = true
             try {
                 val members = (_selectedMemberIds.value + currentUserId).toList()
+                val avatarUrl = _groupImageUri.value?.let { mediaRepository.uploadImage(it) }
                 val group = ChatGroup(
                     name = name,
                     description = _groupDescription.value.trim(),
                     adminId = currentUserId,
-                    memberIds = members
+                    memberIds = members,
+                    avatarUrl = avatarUrl?.takeIf { it.isNotBlank() }
                 )
                 val groupId = groupRepository.createGroup(group)
                 onSuccess(groupId)

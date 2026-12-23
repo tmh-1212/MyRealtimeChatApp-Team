@@ -28,11 +28,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -43,9 +46,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -87,8 +92,12 @@ fun ProfileScreen(
     val bio by viewModel.bio.collectAsState()
     val avatarUrl by viewModel.avatarUrl.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
+    val isProcessingHistory by viewModel.isProcessingHistory.collectAsState()
+    val historyStatusMessage by viewModel.historyStatusMessage.collectAsState()
 
     var isEditingFields by remember { mutableStateOf(false) }
+    var showDeleteSentTextDialog by remember { mutableStateOf(false) }
+    var showClearAllHistoryDialog by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     LaunchedEffect(Unit) {
@@ -99,6 +108,62 @@ fun ProfileScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         uri?.let { viewModel.updateAvatarUri(context, it) }
+    }
+
+    if (showDeleteSentTextDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSentTextDialog = false },
+            title = { Text("Delete Sent Text History") },
+            text = {
+                Text("This will delete all text messages you sent across your chats and mark them as deleted for everyone. Continue?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteSentTextDialog = false
+                        viewModel.deleteSentTextHistory { message ->
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                ) {
+                    Text("Delete Sent Text")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSentTextDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showClearAllHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllHistoryDialog = false },
+            title = { Text("Clear All Chat History") },
+            text = {
+                Text("This will clear all chat message history stored on this device across all conversations. Continue?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearAllHistoryDialog = false
+                        viewModel.clearAllChatHistory { message ->
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                ) {
+                    Text("Clear All History")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllHistoryDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -498,6 +563,88 @@ fun ProfileScreen(
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Chat History & Privacy Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isDark) Color(0xFF17212B) else Color.White
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Chat History & Privacy",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = TelegramBlue
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Manage your sent text messages and cached conversation history.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.Gray
+                    )
+
+                    historyStatusMessage?.let { statusMsg ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = statusMsg,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = TelegramBlue
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (isProcessingHistory) {
+                        CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                    } else {
+                        OutlinedButton(
+                            onClick = { showDeleteSentTextDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Delete Sent Text History",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedButton(
+                            onClick = { showClearAllHistoryDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CleaningServices,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Clear All Chat History",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

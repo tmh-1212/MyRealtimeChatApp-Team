@@ -86,6 +86,83 @@ class LocalStorageHelper(private val context: Context) {
         }
     }
 
+    fun getAllCachedChatRoomIds(): List<String> {
+        return prefs.all.keys
+            .filter { it.startsWith("chat_history_") }
+            .map { it.removePrefix("chat_history_") }
+    }
+
+    fun clearMessages(chatRoomId: String) {
+        prefs.edit()
+            .remove("chat_history_$chatRoomId")
+            .putLong("chat_cleared_at_$chatRoomId", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun clearAllChatHistory() {
+        val editor = prefs.edit()
+        prefs.all.keys
+            .filter {
+                it.startsWith("chat_history_") ||
+                    it.startsWith("chat_cleared_at_") ||
+                    it.startsWith("chat_restored_at_")
+            }
+            .forEach { editor.remove(it) }
+        val globalClearedAt = maxOf(
+            System.currentTimeMillis(),
+            prefs.getLong("global_chat_cleared_at", 0L) + 1L
+        )
+        editor.putLong("global_chat_cleared_at", globalClearedAt)
+        editor.apply()
+    }
+
+    fun getChatClearedAt(chatRoomId: String): Long {
+        val roomClearedAt = prefs.getLong("chat_cleared_at_$chatRoomId", 0L)
+        val globalClearedAt = prefs.getLong("global_chat_cleared_at", 0L)
+        val restoredAt = prefs.getLong("chat_restored_at_$chatRoomId", 0L)
+        if (restoredAt > globalClearedAt && roomClearedAt == 0L) return 0L
+        return maxOf(roomClearedAt, globalClearedAt)
+    }
+
+    fun resetChatClearedAt(chatRoomId: String) {
+        val globalClearedAt = prefs.getLong("global_chat_cleared_at", 0L)
+        prefs.edit()
+            .remove("chat_cleared_at_$chatRoomId")
+            .putLong(
+                "chat_restored_at_$chatRoomId",
+                maxOf(System.currentTimeMillis(), globalClearedAt + 1L)
+            )
+            .apply()
+    }
+
+    fun isChatMuted(chatRoomId: String): Boolean {
+        return prefs.getBoolean("chat_muted_$chatRoomId", false)
+    }
+
+    fun setChatMuted(chatRoomId: String, isMuted: Boolean) {
+        prefs.edit().putBoolean("chat_muted_$chatRoomId", isMuted).apply()
+    }
+
+    fun deleteSentMessagesInLocalCache(
+        chatRoomId: String,
+        senderId: String,
+        deletedPlaceholder: String = "ይህ መልእክት ተሰርዟል",
+        textOnly: Boolean = true
+    ): List<ChatMessage> {
+        val existing = getMessages(chatRoomId)
+        if (existing.isEmpty()) return emptyList()
+        val updated = existing.map { msg ->
+            val matchesType = !textOnly || msg.messageType == com.example.myrealtimechatapp.model.MessageType.TEXT
+            if (msg.senderId == senderId && matchesType && !msg.isDeleted) {
+                msg.copy(isDeleted = true, text = deletedPlaceholder)
+            } else {
+                msg
+            }
+        }
+        saveMessages(chatRoomId, updated)
+        return updated
+    }
+
     fun saveProfile(user: User) {
         try {
             val json = gson.toJson(user)

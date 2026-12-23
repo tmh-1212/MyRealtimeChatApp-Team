@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -34,11 +35,17 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -95,6 +103,7 @@ fun ChatScreen(
 
     val messages by viewModel.messages.collectAsState()
     val recipientOnlineStatus by viewModel.recipientOnlineStatus.collectAsState()
+    val isChatMuted by viewModel.isChatMuted.collectAsState()
     val inputText by viewModel.inputText.collectAsState()
     val isRecording by viewModel.isRecording.collectAsState()
     val recordingSeconds by viewModel.recordingSeconds.collectAsState()
@@ -109,6 +118,10 @@ fun ChatScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInChatSearch by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var deleteSentForEveryone by remember { mutableStateOf(false) }
+    var showDeleteSentTextDialog by remember { mutableStateOf(false) }
+    var showDeleteChatDialog by remember { mutableStateOf(false) }
 
     val isNetworkConnected by remember { NetworkMonitor.observeNetwork(context) }.collectAsState(initial = true)
 
@@ -183,6 +196,115 @@ fun ChatScreen(
             onDismiss = { showContactPicker = false },
             onContactSelected = { name, phone ->
                 viewModel.sendContact(name, phone)
+            }
+        )
+    }
+
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showClearHistoryDialog = false
+                deleteSentForEveryone = false
+            },
+            title = { Text("Clear Chat History") },
+            text = {
+                Column {
+                    Text("Are you sure you want to clear all messages in this chat from your history?")
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = deleteSentForEveryone,
+                            onCheckedChange = { deleteSentForEveryone = it }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Also delete my sent messages for everyone",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val alsoDeleteRemote = deleteSentForEveryone
+                        showClearHistoryDialog = false
+                        deleteSentForEveryone = false
+                        viewModel.clearChatHistory(deleteSentForEveryone = alsoDeleteRemote) {
+                            Toast.makeText(context, "Chat history cleared", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                ) {
+                    Text("Clear History")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showClearHistoryDialog = false
+                        deleteSentForEveryone = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeleteSentTextDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSentTextDialog = false },
+            title = { Text("Delete Sent Text History") },
+            text = {
+                Text("Delete all text messages you sent in this conversation? They will be marked as deleted for everyone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteSentTextDialog = false
+                        viewModel.deleteSentTextInCurrentChat {
+                            Toast.makeText(context, "Sent text messages deleted", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                ) {
+                    Text("Delete Sent Text")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSentTextDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeleteChatDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteChatDialog = false },
+            title = { Text("Delete Chat") },
+            text = {
+                Text("Clear this chat history and remove it from your active chats?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteChatDialog = false
+                        viewModel.deleteChat {
+                            Toast.makeText(context, "Chat deleted", Toast.LENGTH_SHORT).show()
+                            onBackClick()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                ) {
+                    Text("Delete Chat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteChatDialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -303,15 +425,25 @@ fun ChatScreen(
                             onDismissRequest = { showMoreMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("🔇 Mute") },
-                                leadingIcon = { Icon(Icons.Default.NotificationsOff, contentDescription = null) },
+                                text = { Text(if (isChatMuted) "Unmute" else "Mute") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isChatMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                        contentDescription = null
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
-                                    Toast.makeText(context, "Muted notifications", Toast.LENGTH_SHORT).show()
+                                    viewModel.toggleChatMuted()
+                                    Toast.makeText(
+                                        context,
+                                        if (isChatMuted) "Notifications unmuted" else "Notifications muted",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("🔍 Search") },
+                                text = { Text("Search") },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
@@ -319,19 +451,27 @@ fun ChatScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("🧹 Clear History") },
+                                text = { Text("Clear History") },
                                 leadingIcon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
-                                    Toast.makeText(context, "Cleared History", Toast.LENGTH_SHORT).show()
+                                    showClearHistoryDialog = true
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("🗑 Delete Chat") },
+                                text = { Text("Delete My Sent Text") },
+                                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color.Red) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showDeleteSentTextDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Chat") },
                                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color.Red) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onBackClick()
+                                    showDeleteChatDialog = true
                                 }
                             )
                         }

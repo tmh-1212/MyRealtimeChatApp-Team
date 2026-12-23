@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.myrealtimechatapp.data.ChatRepository
+import com.example.myrealtimechatapp.data.ChatRepositoryImpl
 import com.example.myrealtimechatapp.data.MediaRepository
 import com.example.myrealtimechatapp.data.MediaRepositoryImpl
 import com.example.myrealtimechatapp.data.UserRepository
@@ -20,7 +22,8 @@ import kotlinx.coroutines.launch
 
 class ProfileViewModel(
     private val userRepository: UserRepository = UserRepositoryImpl(),
-    private val mediaRepository: MediaRepository = MediaRepositoryImpl()
+    private val mediaRepository: MediaRepository = MediaRepositoryImpl(),
+    private val chatRepository: ChatRepository = ChatRepositoryImpl()
 ) : ViewModel() {
 
     private val auth: FirebaseAuth? by lazy {
@@ -50,6 +53,12 @@ class ProfileViewModel(
 
     private val _successMessage = MutableStateFlow<String?>(null)
     val successMessage: StateFlow<String?> = _successMessage.asStateFlow()
+
+    private val _isProcessingHistory = MutableStateFlow(false)
+    val isProcessingHistory: StateFlow<Boolean> = _isProcessingHistory.asStateFlow()
+
+    private val _historyStatusMessage = MutableStateFlow<String?>(null)
+    val historyStatusMessage: StateFlow<String?> = _historyStatusMessage.asStateFlow()
 
     fun loadUserProfile(context: Context) {
         if (currentUserId.isEmpty()) return
@@ -163,6 +172,46 @@ class ProfileViewModel(
                 e.printStackTrace()
             } finally {
                 _isSaving.value = false
+            }
+        }
+    }
+
+    fun deleteSentTextHistory(onComplete: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            _isProcessingHistory.value = true
+            _historyStatusMessage.value = null
+            try {
+                chatRepository.deleteSentTextHistory(currentUserId)
+                val msg = "All sent text messages have been deleted."
+                _historyStatusMessage.value = msg
+                onComplete(msg)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                val msg = "Failed to delete sent text messages."
+                _historyStatusMessage.value = msg
+                onComplete(msg)
+            } finally {
+                _isProcessingHistory.value = false
+            }
+        }
+    }
+
+    fun clearAllChatHistory(onComplete: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            _isProcessingHistory.value = true
+            _historyStatusMessage.value = null
+            try {
+                chatRepository.clearAllChatHistory()
+                val msg = "All chat history has been cleared."
+                _historyStatusMessage.value = msg
+                onComplete(msg)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                val msg = "Failed to clear chat history."
+                _historyStatusMessage.value = msg
+                onComplete(msg)
+            } finally {
+                _isProcessingHistory.value = false
             }
         }
     }
