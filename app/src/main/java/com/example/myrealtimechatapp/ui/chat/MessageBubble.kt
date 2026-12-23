@@ -98,6 +98,7 @@ fun MessageBubble(
     onReplyClick: (ChatMessage) -> Unit = {},
     onEditClick: (ChatMessage) -> Unit = {},
     onDeleteClick: (ChatMessage) -> Unit = {},
+    onForwardClick: (ChatMessage) -> Unit = {},
     onReactionSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -596,6 +597,13 @@ fun MessageBubble(
                             onReplyClick(message)
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text("↗️ Forward") },
+                        onClick = {
+                        showMenu = false
+                        onForwardClick(message)
+                       }
+                   )
                     DropdownMenuItem(
                         text = { Text("📋 Copy") },
                         leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },

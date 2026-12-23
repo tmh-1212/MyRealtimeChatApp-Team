@@ -117,6 +117,7 @@ class ChatRepositoryImpl : ChatRepository {
                             ?: if (clearedAt == 0L) System.currentTimeMillis() else 0L
                         val isRead = doc.getBoolean("isRead") ?: false
                         val isEdited = doc.getBoolean("isEdited") ?: false
+                        val isForwarded = doc.getBoolean("isForwarded") ?: false
                         val isDeleted = doc.getBoolean("isDeleted") ?: false
                         val replyToMessageId = doc.getString("replyToMessageId")
                         val replyToSenderName = doc.getString("replyToSenderName")
@@ -136,6 +137,7 @@ class ChatRepositoryImpl : ChatRepository {
                             timestamp = timestamp,
                             isRead = isRead,
                             isEdited = isEdited,
+                            isForwarded = isForwarded,
                             isDeleted = isDeleted,
                             replyToMessageId = replyToMessageId,
                             replyToSenderName = replyToSenderName,
@@ -203,8 +205,9 @@ class ChatRepositoryImpl : ChatRepository {
                     "messageType" to newMsg.messageType.name,
                     "timestamp" to newMsg.timestamp,
                     "isRead" to false,
-                    "isEdited" to false,
-                    "isDeleted" to false,
+                    "isEdited" to newMsg.isEdited,
+                    "isForwarded" to newMsg.isForwarded,
+                    "isDeleted" to newMsg.isDeleted,
                     "replyToMessageId" to newMsg.replyToMessageId,
                     "replyToSenderName" to newMsg.replyToSenderName,
                     "replyToText" to encryptedReplyText

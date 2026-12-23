@@ -1,3 +1,4 @@
+
 package com.example.myrealtimechatapp.ui.chat
 
 import android.Manifest
@@ -20,11 +21,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -82,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.myrealtimechatapp.model.CallType
+import com.example.myrealtimechatapp.model.ChatMessage
+import com.example.myrealtimechatapp.ui.userlist.UserListViewModel
 import com.example.myrealtimechatapp.util.AudioPlayer
 import com.example.myrealtimechatapp.util.AudioRecorder
 import com.example.myrealtimechatapp.util.NetworkMonitor
@@ -101,6 +107,12 @@ fun ChatScreen(
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
 
+    // User list ViewModel for forwarding recipients
+    val userListViewModel: UserListViewModel = viewModel()
+
+    val forwardUsers by userListViewModel.users.collectAsState()
+    val forwardGroups by userListViewModel.groups.collectAsState()
+
     val messages by viewModel.messages.collectAsState()
     val recipientOnlineStatus by viewModel.recipientOnlineStatus.collectAsState()
     val isChatMuted by viewModel.isChatMuted.collectAsState()
@@ -111,6 +123,7 @@ fun ChatScreen(
     val isOtherUserTyping by viewModel.isOtherUserTyping.collectAsState()
     val editingMessage by viewModel.editingMessage.collectAsState()
     val replyingMessage by viewModel.replyingMessage.collectAsState()
+
     val listState = rememberLazyListState()
 
     var showPaymentModal by remember { mutableStateOf(false) }
@@ -123,14 +136,37 @@ fun ChatScreen(
     var showDeleteSentTextDialog by remember { mutableStateOf(false) }
     var showDeleteChatDialog by remember { mutableStateOf(false) }
 
-    val isNetworkConnected by remember { NetworkMonitor.observeNetwork(context) }.collectAsState(initial = true)
+    // Forward message states
+    var selectedForwardMessage by remember {
+        mutableStateOf<ChatMessage?>(null)
+    }
+
+    var showForwardDialog by remember {
+        mutableStateOf(false)
+    }
+
+    var selectedForwardRecipientIds by remember {
+        mutableStateOf(setOf<String>())
+    }
+
+    var forwardSearchQuery by remember {
+        mutableStateOf("")
+    }
+
+    val isNetworkConnected by remember {
+        NetworkMonitor.observeNetwork(context)
+    }.collectAsState(initial = true)
 
     val audioRecorder = remember { AudioRecorder(context) }
     val audioPlayer = remember { AudioPlayer(context) }
     var currentRecordFile by remember { mutableStateOf<File?>(null) }
 
     val chatWallpaperBg = if (isDark) TelegramDarkBg else TelegramLightBg
-    val dotColor = if (isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.03f)
+    val dotColor = if (isDark) {
+        Color.White.copy(alpha = 0.03f)
+    } else {
+        Color.Black.copy(alpha = 0.03f)
+    }
 
     val formattedRecipientName = remember(recipientName) {
         if (recipientName.length == 10 && recipientName.all { it.isDigit() }) {
@@ -156,7 +192,10 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
         if (isGranted) {
-            val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            val file = File(
+                context.cacheDir,
+                "voice_${System.currentTimeMillis()}.m4a"
+            )
             currentRecordFile = file
             viewModel.setRecordingState(true)
             audioRecorder.startRecording(file)
@@ -168,55 +207,349 @@ fun ChatScreen(
     DisposableEffect(Unit) {
         onDispose {
             audioPlayer.stopAudio()
+
             if (currentIsRecording.value) {
                 audioRecorder.stopRecording()
             }
         }
     }
 
-    // Fast, lightweight scroll to latest message when a new message arrives
+    // Scroll to latest message
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.scrollToItem(messages.size - 1)
         }
     }
 
+    // Payment Modal
     if (showPaymentModal) {
         PaymentModal(
             recipientName = recipientName,
-            onDismiss = { showPaymentModal = false },
+            onDismiss = {
+                showPaymentModal = false
+            },
             onSendPayment = { amount, provider, txId ->
-                viewModel.sendPayment(amount, provider.displayName, txId)
+                viewModel.sendPayment(
+                    amount,
+                    provider.displayName,
+                    txId
+                )
             }
         )
     }
 
+    // Contact Picker
     if (showContactPicker) {
         ContactPickerDialog(
-            onDismiss = { showContactPicker = false },
+            onDismiss = {
+                showContactPicker = false
+            },
             onContactSelected = { name, phone ->
                 viewModel.sendContact(name, phone)
             }
         )
     }
 
+    // Forward Message Dialog
+    if (showForwardDialog && selectedForwardMessage != null) {
+
+        val filteredForwardUsers = forwardUsers.filter { user ->
+            user.id != viewModel.currentUserId &&
+                    user.id != recipientId &&
+                    (
+                            user.displayName.contains(
+                                forwardSearchQuery,
+                                ignoreCase = true
+                            ) ||
+                                    user.username.contains(
+                                        forwardSearchQuery,
+                                        ignoreCase = true
+                                    ) ||
+                                    user.email.contains(
+                                        forwardSearchQuery,
+                                        ignoreCase = true
+                                    )
+                            )
+        }
+
+        val filteredForwardGroups = forwardGroups.filter { group ->
+            group.id != recipientId &&
+                    (
+                            group.name.contains(
+                                forwardSearchQuery,
+                                ignoreCase = true
+                            ) ||
+                                    group.description.contains(
+                                        forwardSearchQuery,
+                                        ignoreCase = true
+                                    )
+                            )
+        }
+
+        AlertDialog(
+            onDismissRequest = {
+                showForwardDialog = false
+                selectedForwardMessage = null
+                selectedForwardRecipientIds = emptySet()
+                forwardSearchQuery = ""
+            },
+            title = {
+                Text(
+                    text = "Forward Message",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Select people or groups",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = forwardSearchQuery,
+                        onValueChange = {
+                            forwardSearchQuery = it
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = {
+                            Text("Search people or groups...")
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search"
+                            )
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Selected: ${selectedForwardRecipientIds.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TelegramBlue
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 350.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+
+                        // Users section
+                        if (filteredForwardUsers.isNotEmpty()) {
+                            Text(
+                                text = "People",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(
+                                    vertical = 8.dp
+                                )
+                            )
+
+                            filteredForwardUsers.forEach { user ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = selectedForwardRecipientIds.contains(
+                                            user.id
+                                        ),
+                                        onCheckedChange = { checked ->
+                                            selectedForwardRecipientIds =
+                                                if (checked) {
+                                                    selectedForwardRecipientIds + user.id
+                                                } else {
+                                                    selectedForwardRecipientIds - user.id
+                                                }
+                                        }
+                                    )
+
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(start = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = user.displayName.ifBlank {
+                                                user.username.ifBlank {
+                                                    user.email
+                                                }
+                                            },
+                                            fontWeight = FontWeight.Medium
+                                        )
+
+                                        if (user.username.isNotBlank()) {
+                                            Text(
+                                                text = "@${user.username}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Groups section
+                        if (filteredForwardGroups.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text(
+                                text = "Groups",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(
+                                    vertical = 8.dp
+                                )
+                            )
+
+                            filteredForwardGroups.forEach { group ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = selectedForwardRecipientIds.contains(
+                                            group.id
+                                        ),
+                                        onCheckedChange = { checked ->
+                                            selectedForwardRecipientIds =
+                                                if (checked) {
+                                                    selectedForwardRecipientIds + group.id
+                                                } else {
+                                                    selectedForwardRecipientIds - group.id
+                                                }
+                                        }
+                                    )
+
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(start = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = group.name,
+                                            fontWeight = FontWeight.Medium
+                                        )
+
+                                        Text(
+                                            text = "Group",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (
+                            filteredForwardUsers.isEmpty() &&
+                            filteredForwardGroups.isEmpty()
+                        ) {
+                            Text(
+                                text = "No people or groups found.",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedForwardRecipientIds.isNotEmpty(),
+                    onClick = {
+                        val messageToForward = selectedForwardMessage
+                        val recipients = selectedForwardRecipientIds.toList()
+
+                        if (messageToForward != null && recipients.isNotEmpty()) {
+                            viewModel.forwardMessage(
+                                messageToForward,
+                                recipients
+                            )
+
+                            Toast.makeText(
+                                context,
+                                "Forwarding message...",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+
+                        showForwardDialog = false
+                        selectedForwardMessage = null
+                        selectedForwardRecipientIds = emptySet()
+                        forwardSearchQuery = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TelegramBlue
+                    )
+                ) {
+                    Text("Forward Message")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showForwardDialog = false
+                        selectedForwardMessage = null
+                        selectedForwardRecipientIds = emptySet()
+                        forwardSearchQuery = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Clear History Dialog
     if (showClearHistoryDialog) {
         AlertDialog(
             onDismissRequest = {
                 showClearHistoryDialog = false
                 deleteSentForEveryone = false
             },
-            title = { Text("Clear Chat History") },
+            title = {
+                Text("Clear Chat History")
+            },
             text = {
                 Column {
-                    Text("Are you sure you want to clear all messages in this chat from your history?")
+                    Text(
+                        "Are you sure you want to clear all messages in this chat from your history?"
+                    )
+
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Checkbox(
                             checked = deleteSentForEveryone,
-                            onCheckedChange = { deleteSentForEveryone = it }
+                            onCheckedChange = {
+                                deleteSentForEveryone = it
+                            }
                         )
+
                         Spacer(modifier = Modifier.width(6.dp))
+
                         Text(
                             text = "Also delete my sent messages for everyone",
                             style = MaterialTheme.typography.bodySmall
@@ -228,13 +561,23 @@ fun ChatScreen(
                 Button(
                     onClick = {
                         val alsoDeleteRemote = deleteSentForEveryone
+
                         showClearHistoryDialog = false
                         deleteSentForEveryone = false
-                        viewModel.clearChatHistory(deleteSentForEveryone = alsoDeleteRemote) {
-                            Toast.makeText(context, "Chat history cleared", Toast.LENGTH_SHORT).show()
+
+                        viewModel.clearChatHistory(
+                            deleteSentForEveryone = alsoDeleteRemote
+                        ) {
+                            Toast.makeText(
+                                context,
+                                "Chat history cleared",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Red
+                    )
                 ) {
                     Text("Clear History")
                 }
@@ -252,57 +595,94 @@ fun ChatScreen(
         )
     }
 
+    // Delete Sent Text Dialog
     if (showDeleteSentTextDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteSentTextDialog = false },
-            title = { Text("Delete Sent Text History") },
+            onDismissRequest = {
+                showDeleteSentTextDialog = false
+            },
+            title = {
+                Text("Delete Sent Text History")
+            },
             text = {
-                Text("Delete all text messages you sent in this conversation? They will be marked as deleted for everyone.")
+                Text(
+                    "Delete all text messages you sent in this conversation? They will be marked as deleted for everyone."
+                )
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showDeleteSentTextDialog = false
+
                         viewModel.deleteSentTextInCurrentChat {
-                            Toast.makeText(context, "Sent text messages deleted", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                "Sent text messages deleted",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Red
+                    )
                 ) {
                     Text("Delete Sent Text")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteSentTextDialog = false }) {
+                TextButton(
+                    onClick = {
+                        showDeleteSentTextDialog = false
+                    }
+                ) {
                     Text("Cancel")
                 }
             }
         )
     }
 
+    // Delete Chat Dialog
     if (showDeleteChatDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteChatDialog = false },
-            title = { Text("Delete Chat") },
+            onDismissRequest = {
+                showDeleteChatDialog = false
+            },
+            title = {
+                Text("Delete Chat")
+            },
             text = {
-                Text("Clear this chat history and remove it from your active chats?")
+                Text(
+                    "Clear this chat history and remove it from your active chats?"
+                )
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showDeleteChatDialog = false
+
                         viewModel.deleteChat {
-                            Toast.makeText(context, "Chat deleted", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                "Chat deleted",
+                                Toast.LENGTH_SHORT
+                            ).show()
+
                             onBackClick()
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Red
+                    )
                 ) {
                     Text("Delete Chat")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteChatDialog = false }) {
+                TextButton(
+                    onClick = {
+                        showDeleteChatDialog = false
+                    }
+                ) {
                     Text("Cancel")
                 }
             }
@@ -313,20 +693,33 @@ fun ChatScreen(
         if (chatSearchQuery.isBlank()) {
             messages
         } else {
-            messages.filter { it.text.contains(chatSearchQuery, ignoreCase = true) }
+            messages.filter {
+                it.text.contains(
+                    chatSearchQuery,
+                    ignoreCase = true
+                )
+            }
         }
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+
         topBar = {
             TopAppBar(
                 title = {
                     if (showInChatSearch) {
                         OutlinedTextField(
                             value = chatSearchQuery,
-                            onValueChange = { chatSearchQuery = it },
-                            placeholder = { Text("Search in chat...", color = Color.White.copy(alpha = 0.7f)) },
+                            onValueChange = {
+                                chatSearchQuery = it
+                            },
+                            placeholder = {
+                                Text(
+                                    "Search in chat...",
+                                    color = Color.White.copy(alpha = 0.7f)
+                                )
+                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -337,12 +730,16 @@ fun ChatScreen(
                             )
                         )
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.2f)),
+                                    .background(
+                                        Color.White.copy(alpha = 0.2f)
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -357,23 +754,45 @@ fun ChatScreen(
 
                             Column {
                                 Text(
-                                    text = formattedRecipientName.ifEmpty { "Telegram Chat" },
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                                    text = formattedRecipientName.ifEmpty {
+                                        "Telegram Chat"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    ),
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+
                                 Text(
-                                    text = if (isOtherUserTyping) "✍️ typing..." else recipientOnlineStatus,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
-                                    color = if (recipientOnlineStatus.contains("online")) Color(0xFF4CAF50) else Color.White.copy(alpha = 0.85f)
+                                    text = if (isOtherUserTyping) {
+                                        "✍️ typing..."
+                                    } else {
+                                        recipientOnlineStatus
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = if (
+                                        recipientOnlineStatus.contains("online")
+                                    ) {
+                                        Color(0xFF4CAF50)
+                                    } else {
+                                        Color.White.copy(alpha = 0.85f)
+                                    }
                                 )
                             }
                         }
                     }
                 },
+
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(
+                        onClick = onBackClick
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -381,27 +800,49 @@ fun ChatScreen(
                         )
                     }
                 },
+
                 actions = {
-                    IconButton(onClick = {
-                        showInChatSearch = !showInChatSearch
-                        if (!showInChatSearch) chatSearchQuery = ""
-                    }) {
+                    IconButton(
+                        onClick = {
+                            showInChatSearch = !showInChatSearch
+
+                            if (!showInChatSearch) {
+                                chatSearchQuery = ""
+                            }
+                        }
+                    ) {
                         Icon(
-                            imageVector = if (showInChatSearch) Icons.Default.Close else Icons.Default.Search,
+                            imageVector = if (showInChatSearch) {
+                                Icons.Default.Close
+                            } else {
+                                Icons.Default.Search
+                            },
                             contentDescription = "Search Chat",
                             tint = Color.White
                         )
                     }
 
-                    if (!recipientId.startsWith("group_") && recipientId != "public_global_room") {
-                        IconButton(onClick = { onCallClick(CallType.AUDIO) }) {
+                    if (
+                        !recipientId.startsWith("group_") &&
+                        recipientId != "public_global_room"
+                    ) {
+                        IconButton(
+                            onClick = {
+                                onCallClick(CallType.AUDIO)
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Call,
                                 contentDescription = "Voice Call",
                                 tint = Color.White
                             )
                         }
-                        IconButton(onClick = { onCallClick(CallType.VIDEO) }) {
+
+                        IconButton(
+                            onClick = {
+                                onCallClick(CallType.VIDEO)
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Videocam,
                                 contentDescription = "Video Call",
@@ -411,7 +852,11 @@ fun ChatScreen(
                     }
 
                     Box {
-                        IconButton(onClick = { showMoreMenu = true }) {
+                        IconButton(
+                            onClick = {
+                                showMoreMenu = true
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "More Options",
@@ -419,56 +864,104 @@ fun ChatScreen(
                             )
                         }
 
-                        // Telegram ⁝ Options Menu Popup
                         DropdownMenu(
                             expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false }
+                            onDismissRequest = {
+                                showMoreMenu = false
+                            }
                         ) {
                             DropdownMenuItem(
-                                text = { Text(if (isChatMuted) "Unmute" else "Mute") },
+                                text = {
+                                    Text(
+                                        if (isChatMuted) "Unmute" else "Mute"
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (isChatMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                        imageVector = if (isChatMuted) {
+                                            Icons.Default.Notifications
+                                        } else {
+                                            Icons.Default.NotificationsOff
+                                        },
                                         contentDescription = null
                                     )
                                 },
                                 onClick = {
                                     showMoreMenu = false
                                     viewModel.toggleChatMuted()
+
                                     Toast.makeText(
                                         context,
-                                        if (isChatMuted) "Notifications unmuted" else "Notifications muted",
+                                        if (isChatMuted) {
+                                            "Notifications unmuted"
+                                        } else {
+                                            "Notifications muted"
+                                        },
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
                             )
+
                             DropdownMenuItem(
-                                text = { Text("Search") },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                text = {
+                                    Text("Search")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Search,
+                                        contentDescription = null
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
                                     showInChatSearch = true
                                 }
                             )
+
                             DropdownMenuItem(
-                                text = { Text("Clear History") },
-                                leadingIcon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
+                                text = {
+                                    Text("Clear History")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.CleaningServices,
+                                        contentDescription = null
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
                                     showClearHistoryDialog = true
                                 }
                             )
+
                             DropdownMenuItem(
-                                text = { Text("Delete My Sent Text") },
-                                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color.Red) },
+                                text = {
+                                    Text("Delete My Sent Text")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.DeleteSweep,
+                                        contentDescription = null,
+                                        tint = Color.Red
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
                                     showDeleteSentTextDialog = true
                                 }
                             )
+
                             DropdownMenuItem(
-                                text = { Text("Delete Chat") },
-                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color.Red) },
+                                text = {
+                                    Text("Delete Chat")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = Color.Red
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
                                     showDeleteChatDialog = true
@@ -477,12 +970,14 @@ fun ChatScreen(
                         }
                     }
                 },
+
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = TelegramBlue,
                     titleContentColor = Color.White
                 )
             )
         },
+
         bottomBar = {
             Column(
                 modifier = Modifier
@@ -493,8 +988,17 @@ fun ChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isDark) Color(0xFF182533) else Color(0xFFE3F2FD))
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .background(
+                                if (isDark) {
+                                    Color(0xFF182533)
+                                } else {
+                                    Color(0xFFE3F2FD)
+                                }
+                            )
+                            .padding(
+                                horizontal = 16.dp,
+                                vertical = 6.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -503,24 +1007,46 @@ fun ChatScreen(
                             color = TelegramBlue,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { viewModel.cancelEditing() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Cancel Edit")
+
+                        IconButton(
+                            onClick = {
+                                viewModel.cancelEditing()
+                            }
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cancel Edit"
+                            )
                         }
                     }
                 } else if (replyingMessage != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isDark) Color(0xFF182533) else Color(0xFFE3F2FD))
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .background(
+                                if (isDark) {
+                                    Color(0xFF182533)
+                                } else {
+                                    Color(0xFFE3F2FD)
+                                }
+                            )
+                            .padding(
+                                horizontal = 16.dp,
+                                vertical = 6.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(
                                 text = "↩️ Reply to ${replyingMessage?.senderName}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
                                 color = TelegramBlue
                             )
+
                             Text(
                                 text = replyingMessage?.text ?: "",
                                 style = MaterialTheme.typography.bodySmall,
@@ -529,8 +1055,16 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = { viewModel.cancelReply() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Cancel Reply")
+
+                        IconButton(
+                            onClick = {
+                                viewModel.cancelReply()
+                            }
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cancel Reply"
+                            )
                         }
                     }
                 }
@@ -542,56 +1076,83 @@ fun ChatScreen(
                     isUploading = isUploading,
                     onTextChanged = viewModel::onInputTextChanged,
                     onSendClicked = viewModel::sendMessage,
+
                     onImageClicked = {
                         imagePickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                            )
                         )
                     },
+
                     onDocumentClicked = {
-                        Toast.makeText(context, "📄 Document attachment supported", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            "📄 Document attachment supported",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     },
+
                     onContactClicked = {
                         showContactPicker = true
                     },
-                    onPaymentClicked = { showPaymentModal = true },
-                    onEmojiSelected = { emoji ->
-                        viewModel.onInputTextChanged(inputText + emoji)
+
+                    onPaymentClicked = {
+                        showPaymentModal = true
                     },
+
+                    onEmojiSelected = { emoji ->
+                        viewModel.onInputTextChanged(
+                            inputText + emoji
+                        )
+                    },
+
                     onGifSelected = { gifUrl ->
                         viewModel.sendGif(gifUrl)
                     },
+
                     onStickerSelected = { stickerUrl ->
                         viewModel.sendSticker(stickerUrl)
                     },
+
                     onRecordToggle = {
                         if (isRecording) {
                             viewModel.setRecordingState(false)
                             audioRecorder.stopRecording()
+
                             currentRecordFile?.let { file ->
                                 if (file.exists() && file.length() > 0) {
                                     viewModel.sendAudioFile(file)
                                 }
                             }
                         } else {
-                            val hasPermission = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
+                            val hasPermission =
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
 
-                            val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+                            val file = File(
+                                context.cacheDir,
+                                "voice_${System.currentTimeMillis()}.m4a"
+                            )
+
                             currentRecordFile = file
 
                             if (hasPermission) {
                                 viewModel.setRecordingState(true)
                                 audioRecorder.startRecording(file)
                             } else {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                permissionLauncher.launch(
+                                    Manifest.permission.RECORD_AUDIO
+                                )
                             }
                         }
                     }
                 )
             }
         },
+
         content = { innerPadding ->
             Box(
                 modifier = Modifier
@@ -599,22 +1160,30 @@ fun ChatScreen(
                     .padding(innerPadding)
                     .background(chatWallpaperBg)
             ) {
-                // Telegram Subtle Pattern Canvas Wallpaper Background
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                // Telegram Subtle Pattern Wallpaper
+                Canvas(
+                    modifier = Modifier.fillMaxSize()
+                ) {
                     val step = 40.dp.toPx()
+
                     for (x in 0..size.width.toInt() step step.toInt()) {
                         for (y in 0..size.height.toInt() step step.toInt()) {
                             drawCircle(
                                 color = dotColor,
                                 radius = 2.dp.toPx(),
-                                center = Offset(x.toFloat(), y.toFloat())
+                                center = Offset(
+                                    x.toFloat(),
+                                    y.toFloat()
+                                )
                             )
                         }
                     }
                 }
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // REAL-WORLD OFFLINE NETWORK STATUS BANNER
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Offline Network Status Banner
                     AnimatedVisibility(
                         visible = !isNetworkConnected,
                         enter = expandVertically(),
@@ -624,13 +1193,18 @@ fun ChatScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color(0xFFD32F2F))
-                                .padding(vertical = 8.dp, horizontal = 16.dp),
+                                .padding(
+                                    vertical = 8.dp,
+                                    horizontal = 16.dp
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "📡 የኢንተርኔት ግንኙነት ተቋርጧል... በመጠበቅ ላይ (Waiting for network)",
                                 color = Color.White,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -642,9 +1216,17 @@ fun ChatScreen(
                             .fillMaxSize()
                             .padding(vertical = 4.dp)
                     ) {
-                        itemsIndexed(filteredMessages, key = { _, msg -> msg.id }) { index, message ->
-                            val nextMessage = filteredMessages.getOrNull(index + 1)
-                            val isLastInGroup = nextMessage == null || nextMessage.senderId != message.senderId
+                        itemsIndexed(
+                            filteredMessages,
+                            key = { _, msg -> msg.id }
+                        ) { index, message ->
+
+                            val nextMessage =
+                                filteredMessages.getOrNull(index + 1)
+
+                            val isLastInGroup =
+                                nextMessage == null ||
+                                        nextMessage.senderId != message.senderId
 
                             MessageBubble(
                                 message = message,
@@ -653,10 +1235,33 @@ fun ChatScreen(
                                 isGroupChat = recipientId.startsWith("group_"),
                                 showAvatar = isLastInGroup,
                                 currentUserId = viewModel.currentUserId,
-                                onReplyClick = { viewModel.startReply(it) },
-                                onEditClick = { viewModel.startEditing(it) },
-                                onDeleteClick = { viewModel.deleteMessage(it.id) },
-                                onReactionSelected = { emoji -> viewModel.toggleReaction(message.id, emoji) }
+
+                                onReplyClick = {
+                                    viewModel.startReply(it)
+                                },
+
+                                onEditClick = {
+                                    viewModel.startEditing(it)
+                                },
+
+                                onDeleteClick = {
+                                    viewModel.deleteMessage(it.id)
+                                },
+
+                                // Forward message callback
+                                onForwardClick = { messageToForward ->
+                                    selectedForwardMessage = messageToForward
+                                    selectedForwardRecipientIds = emptySet()
+                                    forwardSearchQuery = ""
+                                    showForwardDialog = true
+                                },
+
+                                onReactionSelected = { emoji ->
+                                    viewModel.toggleReaction(
+                                        message.id,
+                                        emoji
+                                    )
+                                }
                             )
                         }
                     }
