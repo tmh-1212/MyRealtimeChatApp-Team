@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class DiscoveredContact(val contactName: String, val user: User)
+
 class UserListViewModel(
     private val userRepository: UserRepository = UserRepositoryImpl(),
     private val groupRepository: GroupRepository = GroupRepositoryImpl()
@@ -46,6 +48,24 @@ class UserListViewModel(
 
     private val _deviceContacts = MutableStateFlow<List<DeviceContact>>(emptyList())
     val deviceContacts: StateFlow<List<DeviceContact>> = _deviceContacts.asStateFlow()
+
+    val discoveredContacts: StateFlow<List<DiscoveredContact>> = combine(
+        _deviceContacts,
+        userRepository.getUsersFlow(currentUserId)
+    ) { contacts, users ->
+        val usersByPhone = users
+            .filter { it.phoneNumber.isNotBlank() }
+            .associateBy { normalizePhoneNumber(it.phoneNumber) }
+        contacts.mapNotNull { contact ->
+            usersByPhone[normalizePhoneNumber(contact.phoneNumber)]
+                ?.let { user -> DiscoveredContact(contact.name, user) }
+        }.distinctBy { it.user.id }
+            .sortedBy { it.contactName.lowercase() }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
 
     init {
         loadMyProfile()
@@ -187,5 +207,14 @@ class UserListViewModel(
 
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
+    }
+
+    private fun normalizePhoneNumber(phone: String): String {
+        val digits = phone.filter(Char::isDigit)
+        return when {
+            digits.startsWith("00") -> digits.drop(2)
+            digits.startsWith("0") -> "251${digits.drop(1)}"
+            else -> digits
+        }
     }
 }

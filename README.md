@@ -30,6 +30,9 @@ An Android real-time messaging, voice/video calling, and in-chat payment applica
   - **Themes**: System default, Light, and Dark modes (`ThemeManager`, `MyRealtimeChatAppTheme`).
   - **Cloud Chat Backup & Restore** (`SettingsScreen`, `SettingsViewModel`) and local message/profile caching (`LocalStorageHelper`).
   - Live network connectivity banner (`NetworkMonitor`).
+- **User Profiles & Contact Discovery**
+  - Edit display name, unique @username, and bio; upload a profile photo and display the verified phone number from Firebase Authentication.
+  - Search registered users by name, username, email, or phone; discover registered users matching device contacts locally after granting Contacts permission.
 
 ---
 

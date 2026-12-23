@@ -104,6 +104,7 @@ fun UserListScreen(
     val groups by viewModel.groups.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val myProfile by viewModel.myProfile.collectAsState()
+    val discoveredContacts by viewModel.discoveredContacts.collectAsState()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -391,6 +392,35 @@ fun UserListScreen(
                         )
                     }
 
+                    if (searchQuery.isBlank() && discoveredContacts.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Contacts on Habesha Chat",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TelegramBlue,
+                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                            )
+                        }
+
+                        items(discoveredContacts, key = { "discovered_${it.user.id}" }) { contact ->
+                            TelegramChatRow(
+                                title = contact.user.displayName.ifEmpty { contact.contactName },
+                                subtitle = listOf(
+                                    contact.user.username.takeIf { it.isNotBlank() },
+                                    contact.user.bio.takeIf { it.isNotBlank() },
+                                    contact.user.phoneNumber.takeIf { it.isNotBlank() }
+                                ).joinToString(" · "),
+                                avatarUrl = contact.user.avatarUrl,
+                                iconVector = Icons.Default.Person,
+                                onClick = {
+                                    viewModel.addActiveUser(contact.user)
+                                    onUserSelected(contact.user)
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                        }
+                    }
+
                     items(groups, key = { "group_${it.id}" }) { group ->
                         TelegramChatRow(
                             title = group.name,
@@ -422,19 +452,24 @@ fun UserListScreen(
                     }
                 } else {
                     items(displayUsers, key = { it.id }) { user ->
-                        val displayTitle = if (user.username.isNotEmpty()) {
-                            if (user.username.startsWith("@")) user.username else "@${user.username}"
-                        } else if (user.displayName.isNotEmpty()) {
+                        val displayTitle = if (user.displayName.isNotEmpty()) {
                             user.displayName
+                        } else if (user.username.isNotEmpty()) {
+                            if (user.username.startsWith("@")) user.username else "@${user.username}"
                         } else if (user.phoneNumber.isNotEmpty()) {
                             user.phoneNumber
                         } else {
                             user.email.substringBefore("@")
                         }
+                        val userSubtitle = listOf(
+                            user.username.takeIf { it.isNotBlank() },
+                            user.bio.takeIf { it.isNotBlank() },
+                            user.phoneNumber.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ").ifBlank { user.email }
 
                         TelegramChatRow(
                             title = displayTitle,
-                            subtitle = user.displayName.ifEmpty { if (user.phoneNumber.isNotEmpty()) user.phoneNumber else user.email },
+                            subtitle = userSubtitle,
                             avatarUrl = user.avatarUrl,
                             iconVector = Icons.Default.Person,
                             onClick = {

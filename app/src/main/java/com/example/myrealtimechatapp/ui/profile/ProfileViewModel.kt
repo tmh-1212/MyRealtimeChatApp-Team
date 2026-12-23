@@ -48,11 +48,17 @@ class ProfileViewModel(
     private val _avatarUrl = MutableStateFlow<String?>(null)
     val avatarUrl: StateFlow<String?> = _avatarUrl.asStateFlow()
 
+    private val _phoneNumber = MutableStateFlow(auth?.currentUser?.phoneNumber.orEmpty())
+    val phoneNumber: StateFlow<String> = _phoneNumber.asStateFlow()
+
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
     private val _successMessage = MutableStateFlow<String?>(null)
     val successMessage: StateFlow<String?> = _successMessage.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     private val _isProcessingHistory = MutableStateFlow(false)
     val isProcessingHistory: StateFlow<Boolean> = _isProcessingHistory.asStateFlow()
@@ -67,14 +73,16 @@ class ProfileViewModel(
         val localUser = localStorageHelper.getProfile(currentUserId)
         if (localUser != null) {
             _displayName.value = localUser.displayName
-            _username.value = if (localUser.username.isNotEmpty()) localUser.username else "@${localUser.displayName.lowercase().replace("\\s+".toRegex(), "")}"
+            _username.value = localUser.username.ifEmpty { defaultUsername(localUser.displayName) }
             _bio.value = if (localUser.bio.isNotEmpty()) localUser.bio else "Habesha Chat User"
             _avatarUrl.value = localUser.avatarUrl
+            _phoneNumber.value = auth?.currentUser?.phoneNumber ?: localUser.phoneNumber
         } else {
             val defaultName = userEmail.substringBefore("@")
             _displayName.value = defaultName
-            _username.value = "@${defaultName.lowercase()}"
+            _username.value = defaultUsername(defaultName)
             _bio.value = "Habesha Chat User"
+            _phoneNumber.value = auth?.currentUser?.phoneNumber.orEmpty()
         }
 
         try {
@@ -88,6 +96,7 @@ class ProfileViewModel(
                         val remoteUsername = doc.getString("username")
                         val remoteBio = doc.getString("bio")
                         val remoteAvatar = doc.getString("avatarUrl")
+                        val remotePhone = doc.getString("phoneNumber")
 
                         if (!remoteName.isNullOrEmpty()) {
                             _displayName.value = remoteName
@@ -101,25 +110,36 @@ class ProfileViewModel(
                         if (!remoteAvatar.isNullOrEmpty()) {
                             _avatarUrl.value = remoteAvatar
                         }
+                        _phoneNumber.value = auth?.currentUser?.phoneNumber ?: remotePhone.orEmpty()
                     }
                 }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            _errorMessage.value = e.localizedMessage ?: "Unable to load your profile."
+        }
     }
 
     fun onDisplayNameChanged(name: String) {
         _displayName.value = name
         _successMessage.value = null
+        _errorMessage.value = null
     }
 
     fun onUsernameChanged(uname: String) {
         val cleanUname = if (uname.startsWith("@")) uname else if (uname.isNotEmpty()) "@$uname" else ""
         _username.value = cleanUname
         _successMessage.value = null
+        _errorMessage.value = null
     }
 
     fun onBioChanged(b: String) {
         _bio.value = b
         _successMessage.value = null
+        _errorMessage.value = null
+    }
+
+    private fun defaultUsername(name: String): String {
+        val cleanedName = name.lowercase().replace(Regex("[^a-z0-9_]"), "").take(30)
+        return "@${cleanedName.takeIf { it.length >= 3 } ?: "user_${currentUserId.takeLast(8)}"}"
     }
 
     fun updateAvatarUri(context: Context, uri: Uri) {
@@ -135,7 +155,7 @@ class ProfileViewModel(
                     _avatarUrl.value = uploadedUrl
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                _errorMessage.value = e.localizedMessage ?: "Unable to upload your profile photo."
             } finally {
                 _isSaving.value = false
             }
@@ -146,17 +166,30 @@ class ProfileViewModel(
         val name = _displayName.value.trim()
         val uname = _username.value.trim()
         val userBio = _bio.value.trim()
+        val normalizedUsername = uname.removePrefix("@").lowercase()
+
+        if (name.isBlank()) {
+            _errorMessage.value = "Display name cannot be empty."
+            return
+        }
+        if (!normalizedUsername.matches(Regex("[a-z0-9_]{3,30}"))) {
+            _errorMessage.value = "Username must be 3-30 characters and use only letters, numbers, or underscores."
+            return
+        }
 
         viewModelScope.launch {
             _isSaving.value = true
+            _errorMessage.value = null
+            _successMessage.value = null
             try {
                 val languageManager = LanguageManager(context)
                 val localStorageHelper = LocalStorageHelper(context)
                 val user = User(
                     id = currentUserId,
                     email = userEmail,
+                    phoneNumber = auth?.currentUser?.phoneNumber ?: _phoneNumber.value,
                     displayName = name.ifEmpty { userEmail.substringBefore("@") },
-                    username = uname.ifEmpty { "@${name.lowercase().replace("\\s+".toRegex(), "")}" },
+                    username = "@$normalizedUsername",
                     bio = userBio.ifEmpty { "Habesha Chat User" },
                     avatarUrl = _avatarUrl.value
                 )
@@ -165,11 +198,11 @@ class ProfileViewModel(
                 _username.value = user.username
                 _bio.value = user.bio
 
-                localStorageHelper.saveProfile(user)
                 userRepository.saveUserProfile(user)
+                localStorageHelper.saveProfile(user)
                 _successMessage.value = languageManager.getString("profile_saved_success")
             } catch (e: Exception) {
-                e.printStackTrace()
+                _errorMessage.value = e.localizedMessage ?: "Unable to save your profile."
             } finally {
                 _isSaving.value = false
             }

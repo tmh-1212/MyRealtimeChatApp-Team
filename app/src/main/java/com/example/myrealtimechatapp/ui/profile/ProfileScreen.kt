@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
@@ -91,7 +92,10 @@ fun ProfileScreen(
     val username by viewModel.username.collectAsState()
     val bio by viewModel.bio.collectAsState()
     val avatarUrl by viewModel.avatarUrl.collectAsState()
+    val phoneNumber by viewModel.phoneNumber.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
+    val successMessage by viewModel.successMessage.collectAsState()
+    val errorMessage by viewModel.errorMessage.collectAsState()
     val isProcessingHistory by viewModel.isProcessingHistory.collectAsState()
     val historyStatusMessage by viewModel.historyStatusMessage.collectAsState()
 
@@ -102,6 +106,14 @@ fun ProfileScreen(
 
     LaunchedEffect(Unit) {
         viewModel.loadUserProfile(context)
+    }
+
+    LaunchedEffect(successMessage) {
+        successMessage?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
+
+    LaunchedEffect(errorMessage) {
+        errorMessage?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     }
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
@@ -458,12 +470,39 @@ fun ProfileScreen(
                         Spacer(modifier = Modifier.width(16.dp))
                         Column {
                             Text(
-                                text = if (viewModel.userEmail.endsWith("@phone.com")) viewModel.userEmail.substringBefore("@") else viewModel.userEmail,
+                                text = phoneNumber.ifEmpty { "Not linked" },
                                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                 color = if (isDark) Color.White else Color.Black
                             )
                             Text(
-                                text = "Mobile",
+                                text = "Verified phone number",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.Gray
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.Gray.copy(alpha = 0.2f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Email,
+                            contentDescription = null,
+                            tint = TelegramBlue,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column {
+                            Text(
+                                text = viewModel.userEmail.ifEmpty { "Not available" },
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (isDark) Color.White else Color.Black
+                            )
+                            Text(
+                                text = "Email address",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.Gray
                             )
@@ -538,11 +577,7 @@ fun ProfileScreen(
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
             } else {
                 Button(
-                    onClick = {
-                        viewModel.saveProfile(context)
-                        isEditingFields = false
-                        Toast.makeText(context, languageManager.getString("profile_saved_success", currentLanguage), Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { viewModel.saveProfile(context) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),

@@ -51,25 +51,33 @@ class UserRepositoryImpl : UserRepository {
 
     override suspend fun saveUserProfile(user: User) {
         if (!isFirebaseAvailable) return
-        try {
-            val firestore = FirebaseFirestore.getInstance()
-            val data = hashMapOf<String, Any?>(
-                "id" to user.id,
-                "email" to user.email,
-                "phoneNumber" to user.phoneNumber,
-                "displayName" to user.displayName,
-                "username" to user.username,
-                "bio" to user.bio,
-                "isOnline" to true,
-                "lastSeen" to System.currentTimeMillis()
-            )
-            if (!user.avatarUrl.isNullOrEmpty()) {
-                data["avatarUrl"] = user.avatarUrl
+        val firestore = FirebaseFirestore.getInstance()
+        val normalizedUsername = user.username.trim().removePrefix("@").lowercase()
+        if (normalizedUsername.isNotBlank()) {
+            val existingUsername = firestore.collection("users").get().await().documents.any { document ->
+                document.id != user.id &&
+                        document.getString("username")
+                            ?.trim()
+                            ?.removePrefix("@")
+                            ?.equals(normalizedUsername, ignoreCase = true) == true
             }
-            firestore.collection("users").document(user.id).set(data, SetOptions.merge())
-        } catch (e: Exception) {
-            e.printStackTrace()
+            if (existingUsername) {
+                throw IllegalArgumentException("That username is already in use.")
+            }
         }
+
+        val data = hashMapOf<String, Any?>(
+            "id" to user.id,
+            "email" to user.email,
+            "phoneNumber" to user.phoneNumber,
+            "displayName" to user.displayName,
+            "username" to user.username,
+            "bio" to user.bio,
+            "avatarUrl" to user.avatarUrl,
+            "isOnline" to true,
+            "lastSeen" to System.currentTimeMillis()
+        )
+        firestore.collection("users").document(user.id).set(data, SetOptions.merge()).await()
     }
 
     override suspend fun addContactByPhoneNumber(phone: String): User? {
