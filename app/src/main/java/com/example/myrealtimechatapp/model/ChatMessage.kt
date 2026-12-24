@@ -11,6 +11,7 @@ data class ChatMessage(
     val timestamp: Long = System.currentTimeMillis(),
     val isRead: Boolean = false,
     val isEdited: Boolean = false,
+    val isForwarded: Boolean = false,
     val isDeleted: Boolean = false,
     val replyToMessageId: String? = null,
     val replyToSenderName: String? = null,
